@@ -53,10 +53,11 @@ revision must expose that input, and coverage overrides must repeat the
 selected base flag alongside their `lld` linker flag. Contract tests should
 assert these inputs and combined flags.
 
-Development builds use Cranelift for debug code generation. On Linux targets,
-`.cargo/config.toml` configures clang to link with `mold` so debug builds link
-quickly. Coverage generation uses `lld` because LLVM coverage tooling expects
-LLVM-compatible linker behaviour.
+Development builds use the default LLVM backend; Cranelift is disabled until
+the estate review in May 2027. On Linux targets, `.cargo/config.toml`
+configures clang to link with `mold` so debug builds link quickly. Coverage
+generation uses `lld` because LLVM coverage tooling expects LLVM-compatible
+linker behaviour.
 
 `make all` runs every gate, so it needs the whole tool set installed before the
 full generated workflow can run locally on Linux: `clang`, `lld`, `mold`,
@@ -120,11 +121,9 @@ Keep `.yamllint-estate.yml` byte-identical to the source policy; the local
 overlay may extend it and add ignores only.
 
 Make recipes compose `RUST_FLAGS`, Polonius and linker flags explicitly; an
-ambient `RUSTFLAGS` is replaced, not appended. Cargo still selects Cranelift
-through `profile.dev`. Coverage sets `CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm`
-to override that profile and uses lld; changing `RUSTFLAGS` alone does not
-switch the backend. Both hosted coverage lanes use the same override. The
-toolchain pin is unchanged.
+ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
+selection in `.cargo/config.toml` is commented out; re-enable it there to opt
+in. Coverage uses lld. The toolchain pin is unchanged.
 
 `.config/nextest.toml` limits ordinary tests to 180 seconds plus five seconds
 of termination grace and the run to 90 minutes. Its `global-timeout` key
