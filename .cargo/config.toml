@@ -1,8 +1,8 @@
 # Repository-wide Cargo defaults for the development build standard.
 #
 # The Polonius alpha borrow checker, the parallel `rustc` frontend and, on
-# Linux, the `mold` linker are the defaults for every development, test, lint
-# and typecheck build. Cargo selects one `rustflags` source rather than merging
+# x86_64 Linux, the `mold` linker are the defaults for every development,
+# test, lint and typecheck build. Cargo selects one `rustflags` source rather than merging
 # sources: a matching `[target.*]` table replaces `[build] rustflags`, and an
 # assigned `RUSTFLAGS` environment variable replaces both. Every flag is
 # therefore repeated in each source here, and the Makefile composes the same
@@ -17,7 +17,9 @@ rustdocflags = ["-Zpolonius=next"]
 [unstable]
 # Store only the .rmeta needed by dependents, not the full metadata copy.
 embed-metadata = false
-# codegen-backend = true
+# Keep the feature gate on: coverage still sets
+# CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm, which Cargo rejects without it.
+codegen-backend = true
 
 # [profile.dev]
 # codegen-backend = "cranelift"

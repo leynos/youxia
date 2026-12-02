@@ -122,8 +122,9 @@ overlay may extend it and add ignores only.
 
 Make recipes compose `RUST_FLAGS`, Polonius and linker flags explicitly; an
 ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
-selection in `.cargo/config.toml` is commented out; re-enable it there to opt
-in. Coverage uses lld. The toolchain pin is unchanged.
+selection in `.cargo/config.toml` is commented out while the `codegen-backend`
+feature gate stays on; uncomment it to opt in. Coverage uses lld. The toolchain
+pin is unchanged.
 
 `.config/nextest.toml` limits ordinary tests to 180 seconds plus five seconds
 of termination grace and the run to 90 minutes. Its `global-timeout` key
