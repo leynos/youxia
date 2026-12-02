@@ -31,10 +31,11 @@ re-state it wherever they override `RUSTFLAGS`. See the
 [Polonius policy](polonius.md) before changing the toolchain or borrow-centric
 APIs.
 
-Development builds use Cranelift for debug code generation. On Linux targets,
-`.cargo/config.toml` configures clang to link with `mold` so local debug builds
-link quickly. Coverage generation uses `lld` instead because LLVM coverage
-tools expect LLVM-compatible linker behaviour.
+Development builds use the default LLVM backend; Cranelift is disabled until
+the estate review in May 2027. On Linux targets, `.cargo/config.toml`
+configures clang to link with `mold` so local debug builds link quickly.
+Coverage generation uses `lld` instead because LLVM coverage tools expect
+LLVM-compatible linker behaviour.
 
 ## Validation and Environment Policy
 
@@ -148,8 +149,8 @@ exercise the nextest lanes and the coverage regression. `make coverage` refuses
 to run without nextest, because only nextest can exclude the compile-time
 targets from the instrumented run. For `make test`, nextest also provides
 per-test and whole-run timeouts; without it, Cargo runs all tests without those
-timeout guarantees. Coverage uses LLVM code generation even though development
-builds use Cranelift.
+timeout guarantees. Coverage and development builds both use LLVM code
+generation.
 
 ## Scheduled Mutation Testing
 

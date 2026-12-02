@@ -19,3 +19,19 @@ updates:
       - "cargo"
     schedule:
       interval: "daily"
+
+  # Move the dated nightly pinned in rust-toolchain.toml
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    labels:
+      - "dependencies"
+      - "rust-toolchain"
+    schedule:
+      interval: "daily"

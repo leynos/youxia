@@ -22,10 +22,12 @@ CHECK_COVERAGE_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh 
 # RUSTFLAGS overrides .cargo/config.toml, so recipes that set it must re-state
 # the Polonius flag explicitly.
 POLONIUS_FLAGS ?= -Zpolonius=next
+# The parallel rustc frontend is part of the development build standard.
+THREADS_FLAGS ?= -Zthreads=8
 RUST_FLAGS ?=
 RUST_FLAGS := -D warnings $(RUST_FLAGS)
 DEV_LINKER_FLAGS ?= $(if $(filter Linux,$(shell uname -s)),-C link-arg=-fuse-ld=mold)
-DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(DEV_LINKER_FLAGS)
+DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(THREADS_FLAGS) $(DEV_LINKER_FLAGS)
 RUSTDOC_FLAGS ?=
 RUSTDOC_FLAGS := --cfg docsrs -D warnings $(POLONIUS_FLAGS) $(RUSTDOC_FLAGS)
 CARGO_FLAGS ?= --all-targets --all-features

@@ -2,6 +2,7 @@
 name = "youxia"
 version = "0.1.0"
 edition = "2024"
+publish = false
 description = "A rust daemon for running a Lody node"
 license = "ISC"
 repository = "https://github.com/leynos/youxia"
@@ -98,3 +99,7 @@ bare_urls                           = "deny"
 invalid_html_tags                   = "deny"
 invalid_codeblock_attributes        = "deny"
 unescaped_backticks                 = "deny"
+
+[profile.dev]
+incremental = false
+debug = 0
