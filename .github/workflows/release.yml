@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
         with:
           persist-credentials: false
-      - uses: leynos/shared-actions/.github/actions/setup-rust@b804b69fa7f978cf9091b9d9bd5481d8ce58c2ea
+      - uses: leynos/shared-actions/.github/actions/setup-rust@c490ea8e2f9ff04a0b9f6c13b4e7c09e083c74ca
         with:
           toolchain: nightly-2026-11-12
           rustflags: -Zpolonius=next
