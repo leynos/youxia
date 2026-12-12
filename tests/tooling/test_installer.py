@@ -5,11 +5,11 @@ import io
 import shutil
 import tarfile
 
-from support import CommandOptions, RepositoryTest
+from support import CommandOptions, RepositoryTest, manifest_channel
 
 MOLD_VERSION = "9.9.9"
 ARCHIVE = f"mold-{MOLD_VERSION}-x86_64-linux.tar.gz"
-TOOLCHAIN = "nightly-2026-11-12"
+TOOLCHAIN = manifest_channel()
 COMPONENTS = "clippy,llvm-tools-preview,rustc-codegen-cranelift-preview,rustfmt"
 
 
