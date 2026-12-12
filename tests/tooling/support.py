@@ -12,7 +12,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import tomllib
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def manifest_channel() -> str:
+    """Return the channel that the repository's `rust-toolchain.toml` pins.
+
+    Tests compare against this value so a toolchain bump does not edit them.
+    """
+    manifest = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
+    return manifest["toolchain"]["channel"]
+
 
 # Host settings that would redirect a fixture. Build flags and target
 # directories move its output; Cargo gives the encoded flag variables
@@ -87,7 +99,7 @@ class RepositoryTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.repo = Path(directory.name)
         self.env = child_environment(os.environ)
-        self.env["RUSTUP_TOOLCHAIN"] = "nightly-2026-11-12"
+        self.env["RUSTUP_TOOLCHAIN"] = manifest_channel()
         for name in (
             "Makefile",
             "rust-toolchain.toml",

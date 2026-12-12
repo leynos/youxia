@@ -2,7 +2,7 @@
 
 import shutil
 
-from support import CommandOptions, RepositoryTest
+from support import CommandOptions, RepositoryTest, manifest_channel
 
 
 class BuildToolsTests(RepositoryTest):
@@ -37,7 +37,7 @@ class BuildToolsTests(RepositoryTest):
         installed: str | None = None,
     ) -> None:
         """Fake only the queries accepted by a read-only preflight."""
-        channel = "nightly-2026-11-12" if toolchain else "stable"
+        channel = manifest_channel() if toolchain else "stable"
         components = installed or (
             "clippy\nllvm-tools\nrustc-codegen-cranelift\nrustfmt"
             if component
