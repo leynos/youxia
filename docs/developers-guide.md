@@ -53,6 +53,13 @@ revision must expose that input, and coverage overrides must repeat the
 selected base flag alongside their `lld` linker flag. Contract tests should
 assert these inputs and combined flags.
 
+The release workflow, where rendered, reads its toolchain channel from
+`rust-toolchain.toml` in one step ahead of `setup-rust` and passes that output
+to both the `toolchain` input and the `cross +<channel>` command, so a
+Dependabot toolchain bump moves the release build with the manifest.
+`tests/tooling/test_release_toolchain.py` runs that step against fixture
+manifests and checks that both consumers use its output.
+
 Development builds use the default LLVM backend; Cranelift is disabled until
 the estate review in May 2027. On Linux targets, `.cargo/config.toml`
 configures clang to link with `mold` so debug builds link quickly. Coverage
