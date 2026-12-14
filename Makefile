@@ -20,16 +20,15 @@ CHECK_BUILD_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh
 CHECK_RUST_TOOLCHAIN ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --toolchain-only
 CHECK_COVERAGE_TOOLS ?= PATH="$(BUILD_TOOLS_PATH)" scripts/check-build-tools.sh --coverage-only
 # RUSTFLAGS overrides .cargo/config.toml, so recipes that set it must re-state
-# the Polonius flag explicitly.
-POLONIUS_FLAGS ?= -Zpolonius=next
+# the warning denial and the build-standard flags explicitly.
 # The parallel rustc frontend is part of the development build standard.
 THREADS_FLAGS ?= -Zthreads=8
 RUST_FLAGS ?=
 RUST_FLAGS := -D warnings $(RUST_FLAGS)
 DEV_LINKER_FLAGS ?= $(if $(filter Linux,$(shell uname -s)),-C link-arg=-fuse-ld=mold)
-DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) $(THREADS_FLAGS) $(DEV_LINKER_FLAGS)
+DEV_RUST_FLAGS ?= $(RUST_FLAGS) $(THREADS_FLAGS) $(DEV_LINKER_FLAGS)
 RUSTDOC_FLAGS ?=
-RUSTDOC_FLAGS := --cfg docsrs -D warnings $(POLONIUS_FLAGS) $(RUSTDOC_FLAGS)
+RUSTDOC_FLAGS := --cfg docsrs -D warnings $(RUSTDOC_FLAGS)
 CARGO_FLAGS ?= --all-targets --all-features
 CLIPPY_FLAGS ?= $(CARGO_FLAGS) -- $(RUST_FLAGS)
 TEST_FLAGS ?= $(CARGO_FLAGS)
@@ -45,7 +44,7 @@ UI_TEST_CMD := $(if $(filter nextest run,$(TEST_CMD)),$(TEST_CMD) --profile ui,$
 # selection as `make test`: a contract fixture may use a non-default feature.
 UI_TEST_FLAGS ?= --all-features
 COVERAGE_LINKER_FLAGS ?= -fuse-ld=lld
-COVERAGE_RUST_FLAGS ?= $(RUST_FLAGS) $(POLONIUS_FLAGS) -C link-arg=$(COVERAGE_LINKER_FLAGS)
+COVERAGE_RUST_FLAGS ?= $(RUST_FLAGS) -C link-arg=$(COVERAGE_LINKER_FLAGS)
 MDLINT ?= markdownlint-cli2
 # `make fmt` and `make check-fmt` call mdtablefix directly. `--git` selects the
 # Markdown files Git tracks and `--include-untracked` adds the untracked files

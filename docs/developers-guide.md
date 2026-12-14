@@ -39,19 +39,23 @@ Testing" section for behaviour, and promote surviving mutants into new tests.
 
 ### Polonius borrow checker
 
-This project compiles with the Polonius alpha analysis (`-Zpolonius=next`) on
-the dated nightly pinned in `rust-toolchain.toml`. `.cargo/config.toml`
-supplies the flag by default; Makefile recipes and workflows that set
-`RUSTFLAGS` must re-state it because the environment value overrides Cargo
-configuration. See [the Polonius policy](polonius.md) for the borrow-centric
-API and audit-tag conventions.
+This project compiles with the Polonius alpha analysis, the default borrow
+checker on the dated nightly pinned in `rust-toolchain.toml`, so no flag
+selects it. Makefile recipes and workflows that set `RUSTFLAGS` must state
+every flag they need, because the environment value overrides Cargo
+configuration: development recipes re-state `-D warnings` and the
+build-standard flags, coverage states `-D warnings` and the `lld` link flag,
+and the release workflow sets only `-Zthreads=8`. See
+[the Polonius policy](polonius.md) for the borrow-centric API and audit-tag
+conventions.
 
 Generated CI and coverage workflows, plus the release workflow rendered for
-applications, pass this base flag through the shared `setup-rust` action's
-`rustflags` input. Library renders do not include `release.yml`. The pinned
-revision must expose that input, and coverage overrides must repeat the
-selected base flag alongside their `lld` linker flag. Contract tests should
-assert these inputs and combined flags.
+applications, take their base `RUSTFLAGS` from the shared `setup-rust` action,
+whose default is `-D warnings`; the release workflow sets its own `rustflags`
+input, because an inherited value shadows the Linux `mold` link flag in
+`.cargo/config.toml`. Library renders do not include `release.yml`. Coverage
+overrides must repeat `-D warnings` alongside their `lld` linker flag. Contract
+tests should assert these inputs and combined flags.
 
 The release workflow, where rendered, reads its toolchain channel from
 `rust-toolchain.toml` in one step ahead of `setup-rust` and passes that output
@@ -127,8 +131,8 @@ validation. `lint-actions` runs actionlint with ShellCheck on workflow scripts.
 Keep `.yamllint-estate.yml` byte-identical to the source policy; the local
 overlay may extend it and add ignores only.
 
-Make recipes compose `RUST_FLAGS`, Polonius and linker flags explicitly; an
-ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
+Make recipes compose `RUST_FLAGS` and the frontend and linker flags explicitly;
+an ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
 selection in `.cargo/config.toml` is commented out while the `codegen-backend`
 feature gate stays on; uncomment it to opt in. Coverage uses lld. The toolchain
 pin is unchanged.

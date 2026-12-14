@@ -6,7 +6,6 @@ publish = false
 description = "A rust daemon for running a Lody node"
 license = "ISC"
 repository = "https://github.com/leynos/youxia"
-homepage = "https://github.com/leynos/youxia"
 readme = "README.md"
 keywords = ["agents", "llm", "daemon"]
 categories = ["development-tools"]
