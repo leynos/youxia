@@ -24,12 +24,11 @@ settings, and documented starter code. Library projects render `src/lib.rs`.
 Application projects render `src/main.rs`, `src/lib.rs`, release automation, and
 `[package.metadata.binstall]` metadata for binary installation.
 
-This project enables the Polonius alpha borrow checker (`-Zpolonius=next`) on
-its dated nightly toolchain. The checked-in Cargo configuration supplies the
-flag to normal builds and editor tooling, while the Makefile and workflows
-re-state it wherever they override `RUSTFLAGS`. See the
-[Polonius policy](polonius.md) before changing the toolchain or borrow-centric
-APIs.
+This project uses the Polonius alpha borrow checker, the default on its dated
+nightly toolchain, so no flag selects it. The Makefile and workflows re-state
+`-D warnings` and the build-standard flags wherever they override `RUSTFLAGS`.
+See the [Polonius policy](polonius.md) before changing the toolchain or
+borrow-centric APIs.
 
 Development builds use the default LLVM backend; Cranelift is disabled until
 the estate review in May 2027. On Linux targets, `.cargo/config.toml`

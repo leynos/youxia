@@ -39,12 +39,12 @@ Testing" section for behaviour, and promote surviving mutants into new tests.
 
 ### Polonius borrow checker
 
-This project compiles with the Polonius alpha analysis (`-Zpolonius=next`) on
-the dated nightly pinned in `rust-toolchain.toml`. `.cargo/config.toml`
-supplies the flag by default; Makefile recipes and workflows that set
-`RUSTFLAGS` must re-state it because the environment value overrides Cargo
-configuration. See [the Polonius policy](polonius.md) for the borrow-centric
-API and audit-tag conventions.
+This project compiles with the Polonius alpha analysis, the default borrow
+checker on the dated nightly pinned in `rust-toolchain.toml`, so no flag
+selects it. Makefile recipes and workflows that set `RUSTFLAGS` must still
+re-state `-D warnings` and the build-standard flags, because the environment
+value overrides Cargo configuration. See [the Polonius policy](polonius.md) for
+the borrow-centric API and audit-tag conventions.
 
 Generated CI and coverage workflows, plus the release workflow rendered for
 applications, pass this base flag through the shared `setup-rust` action's
@@ -127,8 +127,8 @@ validation. `lint-actions` runs actionlint with ShellCheck on workflow scripts.
 Keep `.yamllint-estate.yml` byte-identical to the source policy; the local
 overlay may extend it and add ignores only.
 
-Make recipes compose `RUST_FLAGS`, Polonius and linker flags explicitly; an
-ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
+Make recipes compose `RUST_FLAGS` and the frontend and linker flags explicitly;
+an ambient `RUSTFLAGS` is replaced, not appended. The `profile.dev` Cranelift
 selection in `.cargo/config.toml` is commented out while the `codegen-backend`
 feature gate stays on; uncomment it to opt in. Coverage uses lld. The toolchain
 pin is unchanged.

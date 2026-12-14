@@ -208,11 +208,11 @@ project:
 
 ### Borrow checker: Polonius, not NLL
 
-This repository compiles with the Polonius alpha analysis (`-Zpolonius=next`)
-on the dated nightly pinned in `rust-toolchain.toml`. Internal APIs should be
-borrow-centric: lookups and get-or-create accessors return references, keys are
-cloned only on insertion, and error context is built lazily. See
-`docs/polonius.md` for the full contract.
+This repository compiles with the Polonius alpha analysis, the default borrow
+checker on the dated nightly pinned in `rust-toolchain.toml`. Internal APIs
+should be borrow-centric: lookups and get-or-create accessors return
+references, keys are cloned only on insertion, and error context is built
+lazily. See `docs/polonius.md` for the full contract.
 
 - Never rewrite a site tagged `POLONIUS(...)` into a double lookup, an
   `entry(key.clone())` call, id or index indirection, or eager error context.
@@ -221,7 +221,7 @@ cloned only on insertion, and error context is built lazily. See
 - Respect `POLONIUS-REFUSED(...)` tags. Polonius does not relax aliasing,
   suspension-point, lock-boundary, or thread-boundary constraints.
 - Verify new borrow-sensitive code with the project toolchain and classify it
-  with and without `-Zpolonius=next` as described in `docs/polonius.md`.
+  against plain NLL on stable, as described in `docs/polonius.md`.
 
 - Run `make check-fmt`, `make lint`, `make test`, and `make test-ui` before
   committing. These targets wrap the following commands, so contributors
