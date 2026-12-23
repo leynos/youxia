@@ -1120,8 +1120,8 @@ effects, and does the named workspace fit the first supported profile?
 Question 2 (agent-run): does Kani accept this crate's toolchain and Cargo
 configuration?
 
-Both probes may run before the owner approves this plan (decision 3). No
-capture command runs until decision 4 is answered after `EP-M0`.
+Both probes may run before the owner approves this plan (Action 3). No capture
+command runs until Decision 4 is answered after `EP-M0`.
 
 For question 1 the agent first reads upstream source at commit `17b1ca17…` and
 drafts a side-effect table: for each candidate command, its code path, local
@@ -1552,15 +1552,32 @@ def has_key(obj, needle):
                    for k, v in obj.items())
     if isinstance(obj, list):
         return any(has_key(item, needle) for item in obj)
-    if isinstance(obj, str):
-        return needle in obj.lower()
     return False
+
+
+def has_text(text, *needles):
+    lowered = text.lower()
+    return any(needle in lowered for needle in needles)
 
 
 def exposure(obj, *needles):
     if obj is None:
         return "unknown"
     return any(has_key(obj, needle) for needle in needles)
+
+
+def section_keys(parent, field):
+    if not isinstance(parent, dict):
+        return "unknown"
+    value = parent.get(field)
+    return sorted(value) if isinstance(value, dict) else "unknown"
+
+
+def section_value(parent, field):
+    if not isinstance(parent, dict):
+        return "unknown"
+    value = parent.get(field)
+    return value if isinstance(value, str) else "unknown"
 
 
 version = load_text("version")
@@ -1581,12 +1598,14 @@ print("session_keys", first_keys(sessions))
 print("backend_counts", counts(sessions, "historyBackend"))
 
 show = load_json("show")
-workspace = show.get("workspace", {}) if isinstance(show, dict) else {}
-session = show.get("session", {}) if isinstance(show, dict) else {}
-print("show_workspace_keys", keys(workspace) if show is not None else "unknown")
-print("named_workspace_protection", workspace.get("contentMode", "unknown"))
-print("named_workspace_backend", session.get("historyBackend", "unknown"))
-print("show_keys", keys(show) if show is not None else "unknown")
+print("show_workspace_keys", section_keys(show, "workspace"))
+print("named_workspace_protection",
+      section_value(show.get("workspace") if isinstance(show, dict) else None,
+                    "contentMode"))
+print("named_workspace_backend",
+      section_value(show.get("session") if isinstance(show, dict) else None,
+                    "historyBackend"))
+print("show_keys", sorted(show) if isinstance(show, dict) else "unknown")
 print("show_exposes_server_version",
       exposure(show, "serverversion", "server_version"))
 doctor = load_json("doctor")
@@ -1601,7 +1620,7 @@ else:
           sum(1 for line in status.splitlines()
               if line.strip().startswith("Encrypted:")))
     print("daemon_status_exposes_server_version",
-          has_key(status, "server version") or has_key(status, "serverversion"))
+          has_text(status, "server version", "serverversion"))
 PY
 find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
   | head -n 100000 | sed 's/.*\.//' | sort | uniq -c || true
