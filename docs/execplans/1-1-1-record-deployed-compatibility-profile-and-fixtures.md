@@ -12,8 +12,13 @@ Branch: `1-1-1-record-deployed-compatibility-profile-and-fixtures`
 Roadmap item: `1.1.1` in `docs/roadmap.md`.
 
 No implementation may begin until the owner approves this plan and answers the
-decisions in `Owner decisions and actions`. The roadmap checkbox stays
-unchecked until `EP-M4` records the accepted evidence.
+pre-probe decisions (1, 2, 5, 6, 9 and 10) in `Owner decisions and actions`.
+The owner-run `EP-M0` deployment probe and the agent-run Kani smoke probe are
+planning probes and may run before approval. Decision 4 is answered after
+`EP-M0` produces its outputs and before `EP-M2` begins or any capture command
+runs. Decision 11 is answered after `EP-M4` drafts ADR 0002 and before pull
+request A is complete. The roadmap checkbox stays unchecked until `EP-M4`
+records the accepted evidence.
 
 ## Purpose / big picture
 
@@ -70,7 +75,10 @@ service. It does not qualify murder (1.1.2), integrate a catalogue reader
 
 ## Constraints
 
-- Implementation begins only after the owner approves this plan.
+- Implementation begins only after the owner approves this plan and answers the
+  pre-probe decisions. The owner-run `EP-M0` deployment probe and the agent-run
+  Kani smoke probe are planning probes and may run before approval. No capture
+  command runs until decision 4 is answered after `EP-M0`.
 - Capture makes no intended mutation of workspace-visible state. It must not
   create streams, publish presence, mark messages read, create, rename,
   archive, or delete sessions or workspaces, change the default workspace, log
@@ -83,10 +91,11 @@ service. It does not qualify murder (1.1.2), integrate a catalogue reader
   may run only `lody --version` and `lody <command> --help`. The agent must not
   use `lody` or the Lody Model Context Protocol tools to capture or provision
   anything.
-- The agent never reads the quarantine directory, the private term list, or
-  `~/.lody/credentials.json`, and is never told the first two paths. The agent
-  and the daemon share a user account, so this is a procedural control, not an
-  enforced one.
+- The agent never reads the quarantine directory `<Q>`, the projected directory
+  `<P>` before the owner stages it into the worktree, the private term list, or
+  `~/.lody/credentials.json`, and is never told the first three paths. The
+  agent and the daemon share a user account, so this is a procedural control,
+  not an enforced one.
 - The agent must not modify the configuration of `lody-daemon.service`, manage
   the service, or signal its processes.
 - `leynos/youxia` is a public repository. No committed file may contain a
@@ -104,10 +113,18 @@ service. It does not qualify murder (1.1.2), integrate a catalogue reader
 - No commit that adds or changes a file under `tests/fixtures/compat/` is
   pushed until the owner has reviewed it and approved the push in writing.
 - No output of a capture-stage command is written to `/tmp` or to any gate
-  log.
+  log. Raw quarantine output in `<Q>` is never scanned, sealed or exported;
+  `project`, `summarize` and `describe` write only to the separate projected
+  directory `<P>`, and `scan` and `seal` accept only files under `<P>`.
 - This task creates no cursor, queue, or long-lived process. The capture tool
-  bounds every command, including its shutdown grace period and reaping, by a
-  deadline and an output byte cap.
+  bounds every command by an absolute deadline and an output byte cap. It
+  reserves a shutdown window before the deadline for `SIGTERM`, a bounded
+  `cancel_grace` period, `SIGKILL` and reaping: `SIGTERM` is sent at
+  `deadline - shutdown_reserve`, `SIGKILL` at
+  `deadline - shutdown_reserve + cancel_grace`, and the remaining reserve is
+  for reaping. If the host cannot reap the child by the deadline, the tool
+  reports the child as unreaped and hands cleanup to the owner; it never claims
+  a hard return together with synchronous reaping.
 - No row may cite an experimental software development kit (SDK) adapter, a
   surviving process, or replayable bytes as evidence of transparent turn
   restoration (RFC 0001 §14).
@@ -245,19 +262,32 @@ another.
 - Risk: a committed file leaks private data into a public repository.
   Severity: high. Likelihood: medium. Mitigation: no binary captures are
   committed (D4); text fixtures are produced by allowlist projection, which
-  keeps only enumerated non-identifying values (D14); a scan runs as a second
-  layer; the owner stages fixtures and approves the push (D15).
+  keeps only enumerated non-identifying values and object keys (D14); a scan
+  runs as a second layer; the owner stages fixtures and approves the push (D15).
+- Risk: an unprojected raw capture is exported or blocks the tripwire.
+  Severity: high. Likelihood: low. Mitigation: `project`, `summarize` and
+  `describe` write to `<P>`; `scan` and `seal` accept only `<P>` and refuse
+  paths outside it; `<Q>` is never scanned or exported.
 - Risk: a `lody` command has a side effect the plan did not expect, such as a
   token refresh that races the daemon's refresh owner. Severity: high.
   Likelihood: low to medium. Mitigation: `EP-M0` builds a per-command
   side-effect table from source at the deployed tag and an owner-run
-  before-and-after listing; commands end by `SIGTERM` with a bounded grace
-  period, then `SIGKILL` and reaping only if the child has not exited; the
-  owner accepts the table and escalation policy before capture.
+  before-and-after listing; the capture tool sends `SIGTERM` at
+  `deadline - shutdown_reserve`, escalates to `SIGKILL` after a bounded
+  `cancel_grace`, and reaps within the reserve; if the child remains unreaped
+  at the deadline, the tool reports it and leaves cleanup to the owner; the
+  owner accepts the table, the shutdown reserve and the unreaped-child
+  trade-off before capture.
+- Risk: a child cannot be reaped by the command deadline. Severity: medium.
+  Likelihood: low. Mitigation: the shutdown reserve sends `SIGTERM` early
+  enough for `cancel_grace` and `SIGKILL`; the tool reports `shutdown_timeout`
+  and hands cleanup to the owner rather than claiming a hard return; the owner
+  accepts the trade-off (decision 4).
 - Risk: the deployed profile differs from the profile the design assumes.
   Severity: high. Likelihood: high for versions (already observed), unknown for
   encryption and backend. Mitigation: `EP-M0` records counts by protection and
-  backend first; the profile tolerance stops work.
+  backend first, with `unknown` where a field is not exposed; the profile
+  tolerance stops work.
 - Risk: wire-level facts (Streams capabilities, token endpoints, presence)
   cannot be observed without TLS interception. Severity: medium. Likelihood:
   high. Mitigation: record them as `inspected-source` at the deployed tag or
@@ -302,13 +332,15 @@ another.
 - [x] (2026-12-17 18:05Z) First draft committed as a checkpoint.
 - [x] (2026-12-17 19:00Z) Three-member expert review received and applied
   (D12 to D18).
-- [ ] Plan approved by the owner, with the owner decisions answered.
+- [ ] Owner answers the pre-probe decisions (1, 2, 5, 6, 9 and 10).
 - [ ] `EP-M0` owner-run deployment probe and agent-run Kani smoke probe.
+- [ ] Owner approves this plan and answers decision 4 after `EP-M0`; no
+  capture command or `EP-M2` work starts before then.
 - [ ] `EP-M1` evidence kernel, adapters, gate and initial honest matrix.
 - [ ] `EP-M2` capture, projection, scan and sealing tool.
 - [ ] `EP-M3` owner-run capture and committed text fixtures.
-- [ ] `EP-M4` documentation, ADR and roadmap closure (completes pull request
-  A and roadmap 1.1.1).
+- [ ] `EP-M4` documentation and roadmap closure; the owner accepts ADR 0002
+  (decision 11) before pull request A is complete.
 - [ ] `EP-M5` prover tooling on-ramp and Kani harnesses (pull request B).
 - [ ] `EP-M6` Verus proof of the gate model (pull request C).
 
@@ -350,8 +382,9 @@ another.
 - Observation: the host Python is 3.12 and `tests/tooling/` is deliberately
   standard-library only, while `rust-prover-tools` requires Python 3.14.
   Evidence: `python3 --version`; `docs/developers-guide.md`, "Repository check
-  boundaries". Impact: the capture tool uses the standard library (D7); `uv`
-  fetches the 3.14 interpreter for `prover-tools`.
+  boundaries". Impact: the capture tool is a `scripts/` uv script targeting
+  Python 3.14 through its PEP 723 block and is tested under `scripts/tests/`
+  (D7); `uv` supplies the 3.14 interpreter for both it and `prover-tools`.
 - Observation: the review panel showed that a byte scan cannot clear a
   Conflict-free Replicated Data Type (CRDT) snapshot, because identifiers and
   timestamps are stored in columnar, delta and variable-length encodings.
@@ -395,19 +428,27 @@ another.
   Wire-level rows stay `inspected-source` or `assumed`. Date/Author:
   2026-12-17, planning agent; owner may overrule.
 - D6. Decision: sanitization has one implementation, in the Python capture
-  tool, run at capture time and again in `make test-tooling`. The Rust gate
-  checks structure, provenance and digests only. Rationale: two scanners would
-  diverge. Date/Author: 2026-12-17, planning agent.
-- D7. Decision: `scripts/compat_fixtures.py` uses only the Python standard
-  library and `argparse`, starts with `#!/usr/bin/env python3`, and carries no
-  inline dependency block; its tests are `unittest` cases under
-  `tests/tooling/` that import it through a path insert in
-  `tests/tooling/support.py`. Rationale: `docs/developers-guide.md` records
-  that the tooling harness "takes no third-party dependency" and gates
-  Hypothesis on owner approval (issue #8). `docs/scripting-standards.md`
-  prefers Cyclopts, cuprum, pytest and a `uv` script block; the
-  repository-specific rule wins, and the developers' guide records the
-  deviation. Date/Author: 2026-12-17, planning agent; owner may overrule.
+  tool, run at capture time and again in `make test-scripts` (and the `verify`
+  subcommand for the branch). The Rust gate checks structure, provenance and
+  digests only. Rationale: two scanners would diverge. Date/Author: 2026-12-17,
+  planning agent; revised 2026-12-23 (review).
+- D7. Review revision (scripting standards): `scripts/compat_fixtures.py`
+  follows `docs/scripting-standards.md`: Python 3.14 through
+  `#!/usr/bin/env -S uv run --script` with a PEP 723 block pinning
+  `cyclopts>=2.9` and `cuprum==0.2.0b2`, a Cyclopts command tree,
+  `pathlib.Path` and `shutil` for file operations, and external processes
+  through cuprum's typed `Program` catalogue and `ExecutionContext`. Its tests
+  are `pytest` modules under `scripts/tests/` mirroring the script name, using
+  `pytest-mock`, `cmd-mox` and `pytest-bdd` where they fit, and a new
+  `test-scripts` Makefile target runs them through `$(UV_GATE) tool` with pinned
+  `pytest` and plugins. The `tests/tooling/` standard-library rule in
+  `docs/developers-guide.md` is not changed; a script under `scripts/` is a
+  different estate. Rationale: `docs/scripting-standards.md` is the repository
+  standard for scripts that launch external processes, and cuprum supplies the
+  allowlisted, deadline-aware execution this tool needs. Rejected: the earlier
+  standard-library and `argparse` design, which would either hand-roll process
+  groups and deadlines or deviate from the scripting standard. Date/Author:
+  2026-12-23, review response; owner may overrule (owner decision 9).
 - D8. Decision: Kani and Verus are both used, on the evidence kernel only, in
   stacked pull requests that do not gate the roadmap item. Rationale: see
   `Formal verification decision`. Date/Author: 2026-12-17, planning agent,
@@ -444,14 +485,22 @@ another.
   panel and planning agent.
 - D14. Review revision (privacy): text fixtures are produced by allowlist
   projection, not denylist substitution. The tool parses each file, keeps
-  values only for an enumerated per-fixture field list, replaces every other
-  scalar with a typed placeholder, and fails closed on input it cannot parse.
-  Rationale: listings and logs are host-wide; a term list will miss values.
-  Date/Author: 2026-12-17, review panel.
+  values only for paths on an enumerated per-fixture allowlist, replaces every
+  other scalar with a typed placeholder, and fails closed on input it cannot
+  parse. Object keys are not values and receive the same treatment: a key not
+  on the fixture's key allowlist is removed or replaced by a typed placeholder
+  such as `<key:2>`, so a private name cannot survive as a key. `project`
+  writes only into the projected directory `<P>`; `scan` and `seal` read only
+  `<P>`, never the raw quarantine `<Q>`. Rationale: listings and logs are
+  host-wide; a term list will miss values, and a raw file that happens to have
+  no finding would otherwise be exported. Date/Author: 2026-12-17, review
+  panel; revised 2026-12-23 (review).
 - D15. Review revision (privacy): the owner stages sealed fixtures into the
-  worktree; the agent never reads the quarantine. Fixture commits have a push
-  hold point. A blanket read-only axiom was replaced by an `EP-M0` side-effect
-  table that the owner accepts. Date/Author: 2026-12-17, review panel.
+  worktree; the agent never reads the quarantine `<Q>` or the projected
+  directory `<P>` before staging. Only `<P>` is scanned or sealed. Fixture
+  commits have a push hold point. A blanket read-only axiom was replaced by an
+  `EP-M0` side-effect table that the owner accepts. Date/Author: 2026-12-17,
+  review panel; revised 2026-12-23 (review).
 - D16. Decision: the acceptance floor for "capture fixtures" is the committed
   text fixture set listed in `EP-M3`, plus private descriptors for the Flock
   and Loro stores. If any floor fixture cannot be committed, the roadmap item
@@ -469,12 +518,25 @@ another.
   collections (`GateReport::findings()` and manifest violations);
   `pretty_assertions` is used for whole-value comparisons; `insta` is used for
   rendered diagnostics only. Date/Author: 2026-12-17, planning agent.
-- D19. Review revision (process control): the capture deadline covers the
-  shutdown sequence, sending `SIGTERM`, waiting a bounded grace period, then
-  escalating to `SIGKILL` and reaping a child that has not exited; the earlier
-  "never `SIGKILL`" rule left the deadline unbounded. The owner accepts the
-  escalation policy with the side-effect table. Date/Author: 2026-12-23, review
-  response.
+- D19. Review revision (process control): the capture tool bounds every
+  command by an absolute deadline and reserves a shutdown window before it.
+  With cuprum's
+  `ExecutionContext(timeout=T, cancel_grace=G, process_group=OWN_GROUP)`,
+  `T = deadline - shutdown_reserve` and
+  `shutdown_reserve = G + reap_allowance`, for example a 60 s deadline with
+  `G = 2 s` and `reap_allowance = 3 s`, so `T = 55 s`. On expiry cuprum sends
+  `SIGTERM` to the child's process group at `deadline - 5 s`, waits `G`, sends
+  `SIGKILL` at `deadline - 3 s`, and reaps the direct child and settles the
+  group within the remaining reserve. Cuprum's own post-`SIGKILL` wait on the
+  direct child is unbounded, so the tool also runs its own deadline check and
+  reports `shutdown_timeout` with the child's process group if the child is
+  still unreaped at the deadline; it hands cleanup to the owner rather than
+  claiming a hard return with synchronous reaping. A child in an
+  uninterruptible state (D-state) cannot be reaped by `SIGKILL`; the owner
+  accepts that trade-off and the cleanup responsibility. Acceptance tests cover
+  a child that ignores `SIGTERM` and is killed and reaped, and a simulated reap
+  that exceeds the deadline and yields `shutdown_timeout`. Date/Author:
+  2026-12-23, review response.
 
 ## Outcomes & retrospective
 
@@ -503,13 +565,15 @@ cognitive complexity at 9, arguments at 4, and function length at 70 lines.
 Python tooling tests live in `tests/tooling/`, use only the standard library's
 `unittest`, and import helpers with `from support import ...`. There is no
 `__init__.py`, so a single module is run by discovery with a `-p` pattern, as
-shown in `Concrete steps`. Every definition under `scripts` and `tests` needs a
-docstring; `make interrogate` enforces 100%.
+shown in `Concrete steps`. Scripts under `scripts/` follow
+`docs/scripting-standards.md`: Python 3.14, a PEP 723 uv script block,
+Cyclopts, cuprum and pytest tests under `scripts/tests/`. Every definition under
+`scripts` and `tests` needs a docstring; `make interrogate` enforces 100%.
 
 The Makefile routes uv tools through `UV_GATE ?= python3 scripts/uv_gate.py`,
 in the form `$(UV_GATE) tool --python <version> --from '<source>' -- <tool>`.
 
-The gate commands, verified in the Makefile at the base revision, are:
+The gate commands at the base revision, plus the `EP-M2` addition, are:
 
 - `make check-fmt`: `cargo fmt --all -- --check` and `mdtablefix --check`.
 - `make lint`: `interrogate`, build-tool checks, YAML, Actions and shell
@@ -518,6 +582,7 @@ The gate commands, verified in the Makefile at the base revision, are:
 - `make test`: `cargo nextest run` (or `cargo test`) then workspace doctests.
 - `make test-ui`: compile-time contract targets; none exist today.
 - `make test-tooling`: the Python `unittest` suite.
+- `make test-scripts`: the `scripts/tests/` pytest suite (added in `EP-M2`).
 - `make test-workflow-contracts`: the pinned `cv005-contracts` check.
 - `make markdownlint`: `markdownlint-cli2` then `make spelling`.
 - `make nixie`: Mermaid diagram validation.
@@ -678,9 +743,9 @@ REQ-DISTINGUISH   -> V-ASSESS (model)   -> EP-M6 -> make verus
 REQ-NO-HEAD-ASSUMPTION -> INV-ROW-RULE (source pinned) -> EP-M1 -> row_rule
 REQ-PROVENANCE    -> INV-PROVENANCE, INV-DIGEST, INV-PROFILE-MATCH -> EP-M1, EP-M3
 REQ-PROVENANCE    -> INV-RESOLVE, INV-UNIQUE -> EP-M1 -> facts::*, load::*
-REQ-SANITIZED     -> INV-PROJECT, INV-TRIPWIRE -> EP-M2, EP-M3 -> tests/tooling
+REQ-SANITIZED     -> INV-PROJECT, INV-TRIPWIRE -> EP-M2, EP-M3 -> scripts/tests
 REQ-MINIMIZED     -> manifest field `reason` -> EP-M3 -> manifest::every_fixture_has_a_reason
-REQ-NO-MUTATION   -> INV-ALLOWLIST      -> EP-M0, EP-M2 -> test_compat_fixtures_capture.py
+REQ-NO-MUTATION   -> INV-ALLOWLIST      -> EP-M0, EP-M2 -> scripts/tests/test_compat_fixtures_capture.py
 REQ-DEPLOYED-GATE -> EP-M0, EP-M3       -> rows citing protection-backend-mix
 REQ-SLICES        -> row field `slice`  -> EP-M1 -> model::slice_is_required
 REQ-OFFLINE       -> EP-M3              -> CARGO_NET_OFFLINE=true make test
@@ -785,9 +850,12 @@ citation states, 3 source states and two flags give 9,216 rows.
 - `INV-DOC-SYNC`: the matrix table in `docs/compatibility-profile.md` has the
   same rows, in the same order, as `profile.toml`.
 - `INV-PROJECT`: projection output contains a source value only at a path on
-  the fixture's field allowlist; every other scalar is a typed placeholder;
-  equal source values map to equal placeholders within one capture; input that
-  cannot be parsed is refused.
+  the fixture's value-path allowlist; every other scalar is a typed
+  placeholder; object keys not on the fixture's key allowlist do not appear in
+  the output and are removed or replaced by a typed placeholder; equal source
+  values map to equal placeholders within one capture; input that cannot be
+  parsed is refused. `project` writes only into the projected directory `<P>`;
+  `scan` and `seal` read only `<P>`.
 - `INV-TRIPWIRE`: no file changed on the branch, and no committed fixture,
   raw or decompressed, matches a generic rule; at capture time none contains an
   owner-supplied private term in any supported encoding. This is a tripwire for
@@ -885,20 +953,27 @@ about the proof structure and may be refined, merged or split.
   Method: one test comparing parsed tuples with `pretty_assertions`; the parser
   skips the table caption. Artefact: `tests/compat_profile/doc_sync.rs`.
   Non-vacuity: a unit case with one altered cell must differ.
-- Obligation: `INV-PROJECT`, `INV-TRIPWIRE`, `INV-ALLOWLIST`.
-  Method: `unittest` cases plus seeded generated cases in the style of
-  `tests/tooling/test_properties.py`. Rationale: host tooling outside the Rust
-  build; Hypothesis is gated by issue #8. Artefact:
-  `tests/tooling/test_compat_fixtures_project.py`,
-  `test_compat_fixtures_scan.py`, `test_compat_fixtures_capture.py` and
-  `test_compat_fixtures_seal.py`. Evidence: `make test-tooling`. Non-vacuity: a
-  value off the allowlist never survives projection, for generated nested
-  documents; a term planted as plain text, case-folded, UTF-16, base64 at three
-  alignments, percent-encoded, JSON-escaped, and inside zstd, gzip and zlib
-  frames at a non-zero offset is detected each time; a manifest stanza
-  containing a home path is refused; a mutating argument vector (for example the
+- Obligation: `INV-PROJECT`, `INV-TRIPWIRE`, `INV-ALLOWLIST`, and bounded
+  shutdown. Method: `pytest` cases under `scripts/tests/`, with `pytest-mock`
+  for Python-level seams and `cmd-mox` shims for external executables; seeded
+  generated cases cover projection. Rationale: `docs/scripting-standards.md`
+  requires pytest for scripts. Artefact:
+  `scripts/tests/test_compat_fixtures_project.py`,
+  `test_compat_fixtures_scan.py`, `test_compat_fixtures_capture.py`,
+  `test_compat_fixtures_seal.py` and `test_compat_fixtures_cli.py`. Evidence:
+  `make test-scripts`. Non-vacuity: a value off the allowlist never survives
+  projection, for generated nested documents; a private name used as an object
+  key is removed or replaced by a placeholder; a raw file under `<Q>` is
+  refused by `scan` and `seal` and a projected file under `<P>` is accepted; a
+  term planted as plain text, case-folded, UTF-16, base64 at three alignments,
+  percent-encoded, JSON-escaped, and inside zstd, gzip and zlib frames at a
+  non-zero offset is detected each time; a manifest stanza containing a home
+  path is refused; a mutating argument vector (for example the
   `session archive` subcommand) is refused before any process starts; output
-  above the byte cap ends the command.
+  above the byte cap ends the command; a child that ignores `SIGTERM` is
+  escalated to `SIGKILL` and reaped before the deadline; a simulated reap that
+  exceeds the deadline yields `shutdown_timeout` with cleanup handed to the
+  owner.
 - Obligation: `V-ASSESS`, `L-FINDINGS-EXACT`, `L-COVERAGE-FOLD`,
   `L-PREFIX-STABLE`, `L-WITNESS`. Method: Verus, on verified executable loops
   over a sequence model. Rationale: the claims quantify over matrices of any
@@ -1031,8 +1106,8 @@ and stacks on A. Pull request C carries `EP-M6` and stacks on B. Neither B nor
 C gates the roadmap item. Use the `github-stacks` skill.
 
 Gates for every milestone that changes Rust or Python: `make check-fmt`,
-`make lint`, `make typecheck`, `make test`, `make test-ui` and
-`make test-tooling`. Gates for every milestone that changes Markdown:
+`make lint`, `make typecheck`, `make test`, `make test-ui`, `make test-tooling`
+and `make test-scripts`. Gates for every milestone that changes Markdown:
 `make fmt`, then `make check-fmt`, `make markdownlint` and `make nixie`.
 Milestones that change workflows also run `make test-workflow-contracts`. Proof
 gates are named in the milestones that own them.
@@ -1045,6 +1120,9 @@ effects, and does the named workspace fit the first supported profile?
 Question 2 (agent-run): does Kani accept this crate's toolchain and Cargo
 configuration?
 
+Both probes may run before the owner approves this plan (decision 3). No
+capture command runs until decision 4 is answered after `EP-M0`.
+
 For question 1 the agent first reads upstream source at commit `17b1ca17…` and
 drafts a side-effect table: for each candidate command, its code path, local
 writes, network calls and token-refresh behaviour, and whether any identifier
@@ -1053,10 +1131,24 @@ it prints acts as a bearer capability. The owner then runs the probe commands in
 The owner names the workspace Ishiban needs.
 
 `EP-M0` ends by writing into this plan: the final command allowlist; the
-side-effect table; the per-fixture field allowlists; the source of each floor
-fixture; the counts by protection and by history backend; whether a server
-version is exposed; and the shape of the local store (file kinds only). The
-owner approves that list before `EP-M2`.
+side-effect table; the per-fixture field and key allowlists; the source of each
+floor fixture; the counts by protection and by history backend; the named
+workspace's protection and history backend; whether a server version is
+exposed; and the shape of the local store (file kinds only). The owner approves
+that list before `EP-M2`.
+
+The counts come from bounded read-only probes in `Concrete steps`. Each probe
+prints only key names, kinds and counts, is capped in time and output, and
+records `unknown` when the deployed client exposes no field for it. In
+particular: `workspace list --json` may omit `contentMode`, so a protection
+count is derived from workspace objects only when they expose it, and otherwise
+recorded as `unknown`; `session list --json` and `session show --json` carry
+`historyBackend` on session metadata when exposed, so a backend count is
+derived from those and recorded as `unknown` when the field is absent; the
+named workspace's protection and backend are read from the same responses; and
+server-version exposure is probed through `doctor --sync-log --json`,
+`daemon status` and `session show --json` key names, with `unknown` if no
+version field appears.
 
 For question 2 the agent, on a scratch branch that is never merged, adds one
 trivial harness and runs Kani through `prover-tools`. If Kani rejects the
@@ -1066,7 +1158,7 @@ pinned nightly or `.cargo/config.toml`, record the error and revisit D2 before
 Failure cases: a list command lacks `--json` (record it; capture its help text
 only); the before-and-after listing shows a credential file rewritten
 (side-effect tolerance); the named workspace is encrypted or Roost-backed
-(profile tolerance).
+(profile tolerance); a probe field is absent (record `unknown` and continue).
 
 ### `EP-M1` evidence kernel, adapters, gate and initial honest matrix
 
@@ -1113,54 +1205,81 @@ dimension; every loader rejection; every manifest violation.
 
 ### `EP-M2` capture, projection, scan and sealing tool
 
-Requirements: `REQ-SANITIZED`, `REQ-NO-MUTATION`. Decisions: D6, D7, D14, D15.
+Requirements: `REQ-SANITIZED`, `REQ-NO-MUTATION`. Decisions: D6, D7, D14, D15,
+D19.
 
-Red first: write the four `unittest` modules; they fail on import. Then create
-`scripts/compat_fixtures.py` with these subcommands.
+Red first: write the `pytest` modules under `scripts/tests/`; they fail on
+import. Then create `scripts/compat_fixtures.py` as a PEP 723 uv script
+(`cyclopts>=2.9`, `cuprum==0.2.0b2`; Python 3.14) with a Cyclopts command tree
+and these subcommands. Add a `test-scripts` Makefile target that runs pytest
+through `$(UV_GATE) tool`, wire it into `make all`, the ordinary gate list and
+CI after `setup-uv`, and record the new suite in `docs/developers-guide.md`.
 
-- `capture`: runs only allowlisted argument vectors, with an explicit
-  environment mapping, a deadline and an output cap of 512 KiB per command. On
-  deadline it sends `SIGTERM`, waits a bounded grace period, then sends
-  `SIGKILL` and reaps the child if it has not exited; the grace period is
-  charged to the same deadline. It writes raw output with mode 0600 to a
-  quarantine directory outside any worktree, created with `umask 077` under the
-  user's state directory.
-- `summarize`: reads raw listings and writes counts only, for example
-  workspaces by protection and sessions by history backend.
-- `project`: applies the per-fixture field allowlist (D14). It writes typed
-  placeholders such as `<id:1>`, `<string:3>` and `<time>`, and drops records
-  outside the selected workspace.
+- `capture`: runs only allowlisted argument vectors through cuprum with an
+  explicit environment mapping (`EnvMode.REPLACE`), a deadline per command
+  (default 60 s), a shutdown reserve of 5 s, a `cancel_grace` of 2 s, an owned
+  process group and an output cap of 512 KiB per command; exceeding the cap
+  closes the stream and applies the same shutdown sequence. Cuprum's timeout is
+  `deadline - 5 s`, so on expiry it sends `SIGTERM` at `deadline - 5 s`, waits
+  `cancel_grace`, sends `SIGKILL` at `deadline - 3 s`, and reaps the direct
+  child with up to 1 s for group settlement inside the reserve. A guard at the
+  absolute deadline reports `shutdown_timeout` and an unreaped child if reaping
+  has not completed (for example in uninterruptible sleep), refuses to start
+  another command until the owner confirms cleanup, and never claims both a
+  hard return and synchronous reaping. Raw output is written with mode 0600 to
+  a fresh timestamped quarantine directory `<Q>` outside any worktree, created
+  with `umask 077` under the user's state directory; it is never scanned,
+  sealed or exported.
+- `summarize`: reads raw listings from `<Q>` and writes counts only, for
+  example workspaces by protection and sessions by history backend, to the
+  projected directory `<P>`.
+- `project`: reads selected raw files from `<Q>`, applies the per-fixture
+  value-path and object-key allowlists (D14), and writes projected files to the
+  separate projected directory `<P>` given by `--out`. Non-allowlisted object
+  keys are removed or replaced by typed key placeholders such as `<key:2>`;
+  values outside the value-path allowlist become typed placeholders such as
+  `<id:1>`, `<string:3>` and `<time>`; equal source values or keys map to equal
+  placeholders within one capture; records outside the selected workspace are
+  dropped. It refuses unparsable input and refuses to write outside `<P>`.
 - `describe`: reads the leading bytes and size of a store file and writes a
-  private descriptor: format, codec and size class only.
-- `scan`: the tripwire. It searches raw and decompressed bytes for private
-  terms in the encodings listed under `INV-TRIPWIRE` and for generic rules
-  (bearer and JSON Web Token shapes, e-mail addresses, private-key headers,
-  common key prefixes, universally unique identifiers, Internet Protocol
-  addresses, host names, credentials in query strings, Git remote addresses and
-  home-directory paths). It prints the rule and byte offset, never the matched
-  text or a term, including in errors.
-- `seal`: refuses a file with a finding; otherwise copies it to a separate
-  export directory and writes `stanzas.toml` there with normalized provenance
-  (D15). It scans its own stanzas.
+  private descriptor file to `<P>`: format, codec and size class only. It does
+  not copy the store file.
+- `scan`: the tripwire, run on `<P>` only and never on `<Q>`. It searches
+  projected files and their decompressed bytes for private terms in the
+  encodings listed under `INV-TRIPWIRE` and for generic rules (bearer and JSON
+  Web Token shapes, e-mail addresses, private-key headers, common key prefixes,
+  universally unique identifiers, Internet Protocol addresses, host names,
+  credentials in query strings, Git remote addresses and home-directory paths).
+  It prints the rule and byte offset, never the matched text or a term,
+  including in errors.
+- `seal`: runs on `<P>` only. It refuses any input path outside `<P>` and any
+  file with a finding; otherwise it copies the projected file to a separate
+  export directory `<E>` and writes `stanzas.toml` there with normalized
+  provenance (D15). It scans its own stanzas.
 - `verify`: reruns the generic rules over `tests/fixtures/compat/` and over
-  every file changed against the base. A `unittest` case invokes it.
+  every file changed against the base. A `pytest` case invokes it.
 
 Failure cases covered: an argument vector off the allowlist; a deadline; the
-output cap; a child that ignores `SIGTERM` and is escalated and reaped;
-unparsable input; a finding; a stanza with a home path.
+output cap; a child that ignores `SIGTERM` and is escalated to `SIGKILL` and
+reaped within the reserve; a simulated reap that exceeds the deadline and yields
+`shutdown_timeout` with cleanup handed to the owner; a resumption attempt
+before the owner confirms cleanup; unparsable input; a private name as an
+object key; a raw quarantine file that is never scanned or sealed; a scan
+finding; a stanza with a home path.
 
 ### `EP-M3` owner-run capture and committed text fixtures
 
 Requirements: `REQ-PROVENANCE`, `REQ-SANITIZED`, `REQ-MINIMIZED`,
 `REQ-DEPLOYED-GATE`, `REQ-OFFLINE`. Decisions: D4, D15, D16.
 
-The owner runs `capture`, `summarize`, `project`, `describe`, `scan` and
-`seal`, reviews the export directory, copies it into
-`tests/fixtures/compat/lody-cli-0.122.0/`, and deletes the quarantine. The
-agent then adds the stanzas to the manifest, upgrades the rows that the
-fixtures ground, updates the documentation table, runs the gates, and commits
-locally. The owner reviews `git show --stat` and the staged bytes and approves
-the push in writing.
+The owner runs `capture` into the quarantine directory `<Q>`, then `summarize`,
+`project` and `describe` into the separate projected directory `<P>`, then
+`scan` and `seal` on `<P>` only. The owner reviews the export directory `<E>`,
+copies it into `tests/fixtures/compat/lody-cli-0.122.0/`, and deletes `<Q>`,
+`<P>` and `<E>`. The agent then adds the stanzas to the manifest, upgrades the
+rows that the fixtures ground, updates the documentation table, runs the gates,
+and commits locally. The owner reviews `git show --stat` and the staged bytes
+and approves the push in writing.
 
 The acceptance floor (D16) is these committed text fixtures, each with a
 `reason`: the client version output; the client command inventory from help
@@ -1173,17 +1292,20 @@ cannot ground stay as they are.
 Verify offline with `CARGO_NET_OFFLINE=true make test`.
 
 Failure cases: a scan finding or projection failure (stop; sanitization
-tolerance); a command ends at its deadline or cap (record; do not retry more
-than once); a floor fixture cannot be produced (leave 1.1.1 unchecked, set
-Status to BLOCKED, record the gap).
+tolerance); a command ends at its deadline, cap or `shutdown_timeout` (record;
+do not retry more than once; a `shutdown_timeout` waits for the owner to
+confirm cleanup); a floor fixture cannot be produced (leave 1.1.1 unchecked,
+set Status to BLOCKED, record the gap).
 
 ### `EP-M4` documentation, ADR and roadmap closure
 
 Write
 `docs/adrs/adr-0002-compatibility-evidence-classes-and-fixture-provenance.md`
-(status Proposed until the owner accepts). It decides the evidence taxonomy,
-fixture provenance, the private-descriptor rule, and why the kernel is a
-library module. It selects no supported mode; that is task 1.3.4.
+(status Proposed until the owner accepts under decision 11). It decides the
+evidence taxonomy, fixture provenance, the private-descriptor rule, and why the
+kernel is a library module. It selects no supported mode; that is task 1.3.4.
+Record the owner's acceptance and set the status to Accepted before ticking
+roadmap 1.1.1.
 
 Add a new §2.3 to `docs/youxia-design.md` documenting the kernel's interface,
 ownership and reuse policy, with a pointer to the profile document and ADR. Add
@@ -1197,15 +1319,17 @@ assumption with its resolving task; a "Non-claims" section stating that nothing
 here is evidence of hosting, fleet behaviour or turn restoration; licence and
 attribution notes; and the recapture procedure.
 
-Update `docs/developers-guide.md` (fixture conventions, the capture tool and
-its deviation from the scripting standards, the kernel's permitted callers),
-`docs/repository-layout.md` (`tests/fixtures/`, `tests/features/`,
-`tests/compat_profile/`), and `docs/contents.md` (the profile document and ADR).
-`docs/users-guide.md` describes the generated template; state there that
-application behaviour is unchanged.
+Update `docs/developers-guide.md` (fixture conventions, the capture tool as a
+scripting-standards script with a `scripts/tests/` pytest suite, the kernel's
+permitted callers), `docs/repository-layout.md` (`tests/fixtures/`,
+`tests/features/`, `tests/compat_profile/`, `scripts/tests/`), and
+`docs/contents.md` (the profile document and ADR). `docs/users-guide.md`
+describes the generated template; state there that application behaviour is
+unchanged.
 
-Tick roadmap item 1.1.1 and its sub-items only now. Reconcile discoveries with
-the conformance basis and set Status to COMPLETE for pull request A's scope.
+Tick roadmap item 1.1.1 and its sub-items only after the owner accepts ADR 0002
+(decision 11). Reconcile discoveries with the conformance basis and set Status
+to COMPLETE for pull request A's scope.
 
 Failure cases: a stale claim elsewhere in `docs/` (search for `0.104.0` and
 `d3179e1f` and reconcile, excluding completed ExecPlans and RFC citations).
@@ -1279,18 +1403,19 @@ trusted body); a proof set over 5 minutes (solver tolerance).
 Each milestone is a coherent state. Compatibility decision for all of them:
 none. Every interface is new, pre-1.0 and unreleased; no shim is prescribed.
 
-- `EP-M0`. Outcome: recorded probe facts and an approved allowlist; no
-  tracked change but this plan. Evidence: the tables in `Artefacts and notes`.
-  Conformance: no capture command ran before owner acceptance. Recovery: rerun.
-  Remaining: everything else.
+- `EP-M0`. Outcome: recorded probe facts, an approved allowlist and owner
+  decision 4; no tracked change but this plan. Evidence: the tables in
+  `Artefacts and notes`. Conformance: no capture command ran before owner
+  acceptance. Recovery: rerun. Remaining: everything else.
 - `EP-M1`. Outcome: a gate that fails `make test` on an ungrounded claim, and
   an honest matrix with no observed rows. Evidence: eleven scenarios pass; the
   red transcript is recorded. Conformance: no normal dependency; public surface
   limited to `compat_evidence`. Recovery: revert the milestone commits.
   Remaining: capture, fixtures, proofs.
 - `EP-M2`. Outcome: a tested capture tool; no fixture yet. Evidence:
-  `make test-tooling` passes, including refusals. Conformance: allowlist
-  closed; standard library only. Recovery: revert. Remaining: capture, proofs.
+  `make test-scripts` passes, including refusals and shutdown cases.
+  Conformance: allowlist closed; scripting-standards script with cuprum and
+  Cyclopts. Recovery: revert. Remaining: capture, proofs.
 - `EP-M3`. Outcome: the floor fixtures committed with provenance; grounded
   rows upgraded. Evidence: `make test` passes offline; `verify` reports no
   finding; the owner's push approval is recorded. Conformance: no binary
@@ -1325,6 +1450,7 @@ make typecheck 2>&1 | tee "/tmp/typecheck-youxia-$B.out"
 make test 2>&1 | tee "/tmp/test-youxia-$B.out"
 make test-ui 2>&1 | tee "/tmp/test-ui-youxia-$B.out"
 make test-tooling 2>&1 | tee "/tmp/test-tooling-youxia-$B.out"
+make test-scripts 2>&1 | tee "/tmp/test-scripts-youxia-$B.out"
 make test-workflow-contracts 2>&1 | tee "/tmp/contracts-youxia-$B.out"
 make markdownlint 2>&1 | tee "/tmp/markdownlint-youxia-$B.out"
 make nixie 2>&1 | tee "/tmp/nixie-youxia-$B.out"
@@ -1339,21 +1465,94 @@ anything else back.
 
 ```bash
 umask 077
-P="${XDG_STATE_HOME:-$HOME/.local/state}/youxia-probe.json"
-lody --version
-for c in "workspace list" "session list" "session observe" "machine list"; do
+D="${XDG_STATE_HOME:-$HOME/.local/state}/youxia-probe-$$"
+mkdir -m 700 "$D"
+lody --version > "$D/version.txt"
+for c in "workspace list" "session list" "session show" "session observe" "machine list"; do
   lody $c --help | grep -c -- '--json'
 done
-lody doctor --sync-log --json > "$P"
-python3 -I -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))))' "$P"
-rm "$P"
-find "$LODY_DATA_DIR/loro-repo" -type f | sed 's/.*\.//' | sort | uniq -c
+lody workspace list --json > "$D/workspaces.json"
+lody session list --workspace <selector> --all --limit 500 --json > "$D/sessions.json"
+lody session show <session-id> --workspace <selector> --json > "$D/show.json"
+lody doctor --sync-log --json > "$D/doctor.json"
+lody daemon status > "$D/daemon-status.txt" || true
+python3 -I - "$D" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+
+
+def load(name):
+    try:
+        return json.loads((root / name).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def keys(obj):
+    return sorted(obj) if isinstance(obj, dict) else []
+
+
+def counts(rows, field):
+    values = [row.get(field, "absent") for row in rows if isinstance(row, dict)]
+    if not values or all(value == "absent" for value in values):
+        return "unknown"
+    return {str(k): values.count(k) for k in sorted(set(values))}
+
+
+def has_key(obj, needle):
+    if isinstance(obj, dict):
+        return any(needle in str(k).lower() or has_key(v, needle) for k, v in obj.items())
+    if isinstance(obj, list):
+        return any(has_key(item, needle) for item in obj)
+    if isinstance(obj, str):
+        return needle in obj.lower()
+    return False
+
+
+workspaces = load("workspaces.json").get("workspaces", [])
+print("workspace_count", len(workspaces))
+print("workspace_keys", keys(workspaces[0]) if workspaces else [])
+print("protection_counts", counts(workspaces, "contentMode"))
+
+sessions = load("sessions.json").get("sessions", [])
+print("session_count", len(sessions))
+print("session_keys", keys(sessions[0]) if sessions else [])
+print("backend_counts", counts(sessions, "historyBackend"))
+
+show = load("show.json")
+workspace = show.get("workspace", {})
+session = show.get("session", {})
+print("show_workspace_keys", keys(workspace))
+print("named_workspace_protection", workspace.get("contentMode", "unknown"))
+print("named_workspace_backend", session.get("historyBackend", "unknown"))
+print("show_keys", keys(show))
+print("show_exposes_server_version",
+      has_key(show, "serverversion") or has_key(show, "server_version"))
+doctor = load("doctor.json")
+print("doctor_exposes_server_version",
+      has_key(doctor, "serverversion") or has_key(doctor, "server_version"))
+status = (root / "daemon-status.txt").read_text(errors="replace")
+print("daemon_status_encrypted_lines",
+      sum(1 for line in status.splitlines() if line.strip().startswith("Encrypted:")))
+print("daemon_status_exposes_server_version",
+      has_key(status, "server version") or has_key(status, "serverversion"))
+PY
+find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
+  | sed 's/.*\.//' | sort | uniq -c
+rm -rf "$D"
 ```
 
-Expected: a version line; four counts of 0 or 1; a list of top-level key names;
-and a count per file extension. For the side-effect table, the owner creates a
-marker file, runs one candidate command, and counts the entries under the data
-directory that are newer than the marker.
+Expected: a version line; five counts of 0 or 1; workspace, session and show
+key names; `protection_counts` and `backend_counts`, or `unknown` when the
+field is not exposed; the named workspace's protection and backend, or
+`unknown`; server-version exposure booleans; the number of `Encrypted:` lines;
+and a count per file extension. Report only that summary, never the raw JSON.
+For the side-effect table, the owner creates a marker file, runs one candidate
+command, and counts the entries under the data directory that are newer than
+the marker.
 
 `EP-M1` focused commands:
 
@@ -1368,32 +1567,33 @@ Refactor: the ordinary gates above -> all exit 0
 `EP-M2` focused commands:
 
 ```plaintext
-Red:      python3 -m unittest discover -s tests/tooling -p 'test_compat*' -v
-          -> import error: no module named compat_fixtures
-Green:    the same command -> OK
+Red:      make test-scripts
+          -> collection error: no module named compat_fixtures
+Green:    make test-scripts -> all pass
 ```
 
-`EP-M3`, owner-run. `<Q>` and `<E>` are the quarantine and export directories;
-the agent is not told them.
+`EP-M3`, owner-run. `<Q>`, `<P>` and `<E>` are the quarantine, projected and
+export directories; the agent is not told them.
 
 ```bash
 umask 077
-scripts/compat_fixtures.py capture --out <Q>
-scripts/compat_fixtures.py summarize <Q>
-scripts/compat_fixtures.py project --workspace <selector> <Q>
-scripts/compat_fixtures.py describe <store file> --out <Q>
-scripts/compat_fixtures.py scan --terms <private terms file> <Q>
-scripts/compat_fixtures.py seal --profile lody-cli-0.122.0 <Q> --out <E>
+mkdir -m 700 <P>
+uv run --script scripts/compat_fixtures.py capture --out <Q>
+uv run --script scripts/compat_fixtures.py summarize <Q> --out <P>
+uv run --script scripts/compat_fixtures.py project --workspace <selector> <Q> --out <P>
+uv run --script scripts/compat_fixtures.py describe <store file> --out <P>
+uv run --script scripts/compat_fixtures.py scan --terms <private terms file> <P>
+uv run --script scripts/compat_fixtures.py seal --profile lody-cli-0.122.0 <P> --out <E>
 cp -r <E>/. tests/fixtures/compat/lody-cli-0.122.0/
-rm -rf <Q> <E>
+rm -rf <Q> <P> <E>
 ```
 
-Expected: `scan` prints `0 findings` and exits 0; `seal` prints one line per
-exported file. Then, agent-run:
+Expected: `scan` on `<P>` prints `0 findings` and exits 0; `seal` exports only
+files from `<P>` and prints one line per exported file. Then, agent-run:
 
 ```plaintext
-python3 scripts/compat_fixtures.py verify   -> 0 findings
-CARGO_NET_OFFLINE=true make test            -> all pass
+uv run --script scripts/compat_fixtures.py verify -> 0 findings
+CARGO_NET_OFFLINE=true make test                  -> all pass
 ```
 
 `EP-M5` additions and focused commands. The Makefile variables are:
@@ -1451,9 +1651,15 @@ are observable.
   digest, length, licence, reason and attestation.
 - The Flock and Loro stores have private descriptors, and the rows they
   ground read "observed (private fixture)".
-- `make test-tooling` passes, including the tripwire scan of the branch and
-  the refusal of mutating commands.
-- The nine ordinary gates exit 0.
+- `make test-tooling` and `make test-scripts` pass, including the tripwire scan
+  of the branch, the refusal of mutating commands, projected-only sealing and
+  the shutdown acceptance cases.
+- A child that ignores `SIGTERM` is escalated to `SIGKILL` and reaped within
+  the reserve; a simulated reap exceeding the deadline reports
+  `shutdown_timeout` and an unreaped child.
+- No raw file under `<Q>` is scanned, sealed or exported; `seal` refuses any
+  input outside `<P>`.
+- The ten ordinary gates exit 0.
 
 Pull request B is accepted when `make kani-check` and `make kani` pass with
 every named harness successful and every required cover satisfied, the contract
@@ -1464,23 +1670,30 @@ the ledger entry is in place.
 Quality criteria:
 
 - Tests: `rstest` tables, `rstest-bdd` scenarios, `googletest` and
-  `pretty_assertions` assertions, `insta` snapshots, `proptest` properties and
-  Python `unittest` cases, all passing.
+  `pretty_assertions` assertions, `insta` snapshots, `proptest` properties,
+  Python `unittest` cases under `tests/tooling/` and `pytest` cases under
+  `scripts/tests/`, all passing.
 - Verification: as assigned in `Methods per obligation`.
 - Lint and typecheck: `make lint` and `make typecheck` exit 0 with no new
   lint expectation.
 - Performance: no threshold; the gate reads a few small files.
-- Security: no tripwire finding; no binary committed; owner approval recorded
-  for each fixture push.
+- Security: no tripwire finding; no raw file exported; no binary committed;
+  owner approval recorded for each fixture push.
 
 Human-only and host-only checks, kept apart from repository gates: the `EP-M0`
-probe; acceptance of the side-effect table and allowlist; the capture,
-projection and sealing run; review of the export directory; deletion of the
-quarantine; push approval; and acceptance of the ADR.
+probe; acceptance of the side-effect table, command allowlist, field and key
+allowlists, and shutdown reserve and unreaped-child trade-off (decision 4); the
+capture, projection and sealing run; review of the export directory; deletion of
+`<Q>`, `<P>` and `<E>`; push approval; and acceptance of the ADR (decision 11).
 
 ## Owner decisions and actions
 
-Only the owner can decide or run the following.
+Only the owner can decide or run the following. Decisions 1, 2, 5, 6, 9 and 10
+gate implementation. Action 3 and the agent-run Kani smoke probe may run before
+approval. Decision 4 gates `EP-M2` and every capture command, after `EP-M0`.
+Decision 11 gates completion of pull request A, after `EP-M4` drafts ADR 0002.
+
+### Pre-probe decisions and plan approval (before implementation)
 
 1. Confirm D4 and D16: no captured binary is committed; the floor is text
    fixtures plus private descriptors; committed Flock and Loro samples come
@@ -1489,27 +1702,45 @@ Only the owner can decide or run the following.
    account on a throwaway host, needs a separate plan.
 2. Approve this plan, including the thirteen development dependencies, the
    new library module, and delivery as three stacked pull requests.
-3. Name the workspace Ishiban needs, and run the `EP-M0` probe, reporting
-   keys, kinds and counts only. Expected result: the facts listed under `EP-M0`.
-4. Accept the side-effect table, the command allowlist, the bounded shutdown
-   and escalation policy, and the per-fixture field allowlists produced by
-   `EP-M0`.
-5. Confirm that Lody's terms of service permit publishing projected command
+3. Confirm that Lody's terms of service permit publishing projected command
    output, and choose the licence statement for committed fixtures.
    Recommendation: the repository's ISC licence, with attribution that the
    output was produced by Apache-2.0 upstream software.
-6. Keep the private term list in a mode 0600 file outside any worktree or
+4. Keep the private term list in a mode 0600 file outside any worktree or
    synchronized directory.
-7. Run capture, projection, scan and sealing; review the export directory;
-   copy it into the worktree; delete the quarantine. Expected result:
-   `0 findings`.
-8. Review each fixture commit and approve its push in writing. Enable secret
-   scanning and push protection on the repository beforehand.
-9. Confirm or overrule D5 (no TLS interception), D7 (standard-library capture
-   tool), and D8 (whether pull request C, the Verus proof, proceeds).
-10. State how long private captures are retained, for the descriptors'
+5. Confirm or overrule D5 (no TLS interception), D7 (capture tool follows
+   `docs/scripting-standards.md` with a `scripts/tests/` pytest suite), and D8
+   (whether pull request C, the Verus proof, proceeds).
+6. State how long private captures are retained, for the descriptors'
     retention statements.
-11. Accept or amend ADR 0002.
+
+### `EP-M0` action (may run before approval)
+
+1. Name the workspace Ishiban needs, and run the `EP-M0` probe, reporting
+   keys, kinds and counts only, with explicit `unknown` where a field is not
+   exposed. Expected result: the facts listed under `EP-M0`.
+
+### Before `EP-M2` and any capture command (after `EP-M0` outputs)
+
+1. Accept the side-effect table, the command allowlist, the per-fixture field
+   and object-key allowlists, and the bounded shutdown policy: the 5 s shutdown
+   reserve (`SIGTERM` at `deadline - 5 s`, `cancel_grace` 2 s, `SIGKILL` at
+   `deadline - 3 s`, reaping and group settlement inside the reserve), and the
+   trade-off that a child unreaped at the deadline is reported as
+   `shutdown_timeout` with cleanup handed to the owner.
+
+### During `EP-M3`
+
+1. Run capture into `<Q>`, summarize, project and describe into `<P>`, scan and
+   seal `<P>` only; review the export directory `<E>`; copy it into the
+   worktree; delete `<Q>`, `<P>` and `<E>`. Expected result: `0 findings`.
+2. Review each fixture commit and approve its push in writing. Enable secret
+   scanning and push protection on the repository beforehand.
+
+### Before pull request A completes (after `EP-M4` drafts ADR 0002)
+
+1. Accept or amend ADR 0002. Expected result: ADR status Accepted, roadmap
+    1.1.1 ticked, and pull request A complete.
 
 ## Out of scope
 
@@ -1534,9 +1765,11 @@ Only the owner can decide or run the following.
 ## Idempotence and recovery
 
 Every gate and focused command can be rerun. `capture` writes to a fresh
-timestamped quarantine directory and never overwrites. `project`, `describe` and
-`seal` are pure functions of their inputs. Installing provers is idempotent
-and confined to `.verus/`, the Cargo home and the uv cache.
+timestamped quarantine directory `<Q>` and never overwrites. `project`,
+`summarize` and `describe` write to the projected directory `<P>` and refuse to
+overwrite existing projected files; `scan` and `seal` read only `<P>`; `seal`
+writes to `<E>`. Installing provers is idempotent and confined to `.verus/`,
+the Cargo home and the uv cache.
 
 To abandon the work, close the pull requests and delete the branches. To back
 out one milestone, revert its commits. Do not rewrite shared history without
@@ -1718,14 +1951,26 @@ date). A committed entry adds `path`, `sha256`, `bytes` and a
 
 ### The capture tool
 
-`scripts/compat_fixtures.py` exposes pure functions that the tests import:
-`project` (document and allowlist to projected document and placeholder count),
+`scripts/compat_fixtures.py` is a PEP 723 uv script (`cyclopts>=2.9`,
+`cuprum==0.2.0b2`; Python 3.14) with a Cyclopts command tree and `pathlib.Path`
+and `shutil` for file operations. It exposes pure functions that the
+`scripts/tests/` pytest suite imports: `project` (document and field/key
+allowlists to projected document, typed placeholders and placeholder counts),
 `scan_bytes` (data, terms and rules to findings), `is_allowed` (argument vector
-to boolean), `describe` (leading bytes and size to descriptor) and
-`manifest_stanza` (entry to text). Process execution goes through one function
-that takes the argument vector, an explicit environment mapping, a deadline, a
-shutdown grace period and a byte cap; it reaps the child before returning and
-charges the grace period to the same deadline.
+to boolean), `describe` (leading bytes and size to descriptor),
+`parse_shutdown` (timeout, `cancel_grace` and deadline to reserved shutdown
+timings) and `manifest_stanza` (entry to text). Process execution goes through
+cuprum with an explicit `Program` catalogue, an explicit environment mapping
+(`EnvMode.REPLACE`), an owned process group, an absolute deadline, a shutdown
+reserve, `cancel_grace` and a byte cap; it reports `shutdown_timeout` with the
+child's process group when reaping has not completed by the deadline, and never
+claims a hard return with synchronous reaping. `project`, `summarize` and
+`describe` write to `<P>`; `scan` and `seal` refuse paths outside `<P>`.
+
+The Makefile gains `test-scripts`, running the `scripts/tests/` suite through
+`$(UV_GATE) tool` with pinned `pytest` and plugins; it joins `make all` and CI
+after `setup-uv`, and `docs/developers-guide.md` records the suite beside
+`test-tooling`.
 
 ### Dependencies
 
@@ -1758,3 +2003,16 @@ commit, run through `$(UV_GATE)` with Python 3.14; Kani 0.67.0; Verus
 - 2026-12-23: applied review feedback (D19): bounded capture shutdown with a
   grace period, `SIGKILL` escalation and process reaping charged to the command
   deadline.
+- 2026-12-23: applied the second review round. Owner decisions are sequenced by
+  phase: pre-probe decisions and approval, the `EP-M0` action, decision 4
+  before capture, and decision 11 before pull request A completes. The capture
+  tool now follows `docs/scripting-standards.md` (PEP 723, Cyclopts, cuprum,
+  pytest under `scripts/tests/`, `make test-scripts`) rather than the earlier
+  standard-library design (D7). `INV-PROJECT` covers object keys as well as
+  values (D14). Raw output stays in quarantine `<Q>`; `project`, `summarize` and
+  `describe` write to a separate projected directory `<P>`, and `scan` and
+  `seal` read only `<P>`. `EP-M0` adds bounded probes for protection counts,
+  history-backend counts, the named workspace's protection and backend, and
+  server-version exposure, recording `unknown` when unavailable. Bounded
+  shutdown specifies the 5 s reserve, `SIGTERM`/`SIGKILL` timings, unreaped
+  child reporting, cleanup responsibility and acceptance tests (D19).
