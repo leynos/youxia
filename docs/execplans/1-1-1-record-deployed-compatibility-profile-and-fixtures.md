@@ -106,7 +106,8 @@ service. It does not qualify murder (1.1.2), integrate a catalogue reader
 - No output of a capture-stage command is written to `/tmp` or to any gate
   log.
 - This task creates no cursor, queue, or long-lived process. The capture tool
-  bounds every command by a deadline and an output byte cap.
+  bounds every command, including its shutdown grace period and reaping, by a
+  deadline and an output byte cap.
 - No row may cite an experimental software development kit (SDK) adapter, a
   surviving process, or replayable bytes as evidence of transparent turn
   restoration (RFC 0001 §14).
@@ -250,8 +251,9 @@ another.
   token refresh that races the daemon's refresh owner. Severity: high.
   Likelihood: low to medium. Mitigation: `EP-M0` builds a per-command
   side-effect table from source at the deployed tag and an owner-run
-  before-and-after listing; commands end by `SIGTERM` and wait, never
-  `SIGKILL`; the owner accepts the table before capture.
+  before-and-after listing; commands end by `SIGTERM` with a bounded grace
+  period, then `SIGKILL` and reaping only if the child has not exited; the
+  owner accepts the table and escalation policy before capture.
 - Risk: the deployed profile differs from the profile the design assumes.
   Severity: high. Likelihood: high for versions (already observed), unknown for
   encryption and backend. Mitigation: `EP-M0` records counts by protection and
@@ -467,6 +469,12 @@ another.
   collections (`GateReport::findings()` and manifest violations);
   `pretty_assertions` is used for whole-value comparisons; `insta` is used for
   rendered diagnostics only. Date/Author: 2026-12-17, planning agent.
+- D19. Review revision (process control): the capture deadline covers the
+  shutdown sequence, sending `SIGTERM`, waiting a bounded grace period, then
+  escalating to `SIGKILL` and reaping a child that has not exited; the earlier
+  "never `SIGKILL`" rule left the deadline unbounded. The owner accepts the
+  escalation policy with the side-effect table. Date/Author: 2026-12-23, review
+  response.
 
 ## Outcomes & retrospective
 
@@ -1112,9 +1120,11 @@ Red first: write the four `unittest` modules; they fail on import. Then create
 
 - `capture`: runs only allowlisted argument vectors, with an explicit
   environment mapping, a deadline and an output cap of 512 KiB per command. On
-  deadline it sends `SIGTERM` and waits. It writes raw output with mode 0600 to
-  a quarantine directory outside any worktree, created with `umask 077` under
-  the user's state directory.
+  deadline it sends `SIGTERM`, waits a bounded grace period, then sends
+  `SIGKILL` and reaps the child if it has not exited; the grace period is
+  charged to the same deadline. It writes raw output with mode 0600 to a
+  quarantine directory outside any worktree, created with `umask 077` under the
+  user's state directory.
 - `summarize`: reads raw listings and writes counts only, for example
   workspaces by protection and sessions by history backend.
 - `project`: applies the per-fixture field allowlist (D14). It writes typed
@@ -1136,7 +1146,8 @@ Red first: write the four `unittest` modules; they fail on import. Then create
   every file changed against the base. A `unittest` case invokes it.
 
 Failure cases covered: an argument vector off the allowlist; a deadline; the
-output cap; unparsable input; a finding; a stanza with a home path.
+output cap; a child that ignores `SIGTERM` and is escalated and reaped;
+unparsable input; a finding; a stanza with a home path.
 
 ### `EP-M3` owner-run capture and committed text fixtures
 
@@ -1480,8 +1491,9 @@ Only the owner can decide or run the following.
    new library module, and delivery as three stacked pull requests.
 3. Name the workspace Ishiban needs, and run the `EP-M0` probe, reporting
    keys, kinds and counts only. Expected result: the facts listed under `EP-M0`.
-4. Accept the side-effect table, the command allowlist and the per-fixture
-   field allowlists produced by `EP-M0`.
+4. Accept the side-effect table, the command allowlist, the bounded shutdown
+   and escalation policy, and the per-fixture field allowlists produced by
+   `EP-M0`.
 5. Confirm that Lody's terms of service permit publishing projected command
    output, and choose the licence statement for committed fixtures.
    Recommendation: the repository's ISC licence, with attribution that the
@@ -1711,8 +1723,9 @@ date). A committed entry adds `path`, `sha256`, `bytes` and a
 `scan_bytes` (data, terms and rules to findings), `is_allowed` (argument vector
 to boolean), `describe` (leading bytes and size to descriptor) and
 `manifest_stanza` (entry to text). Process execution goes through one function
-that takes the argument vector, an explicit environment mapping, a deadline and
-a byte cap.
+that takes the argument vector, an explicit environment mapping, a deadline, a
+shutdown grace period and a byte cap; it reaps the child before returning and
+charges the grace period to the same deadline.
 
 ### Dependencies
 
@@ -1742,3 +1755,6 @@ commit, run through `$(UV_GATE)` with Python 3.14; Kani 0.67.0; Verus
   three stacked pull requests with the roadmap tick at `EP-M4`; milestones were
   renumbered so that Kani is `EP-M5` and Verus `EP-M6`. All implementation work
   remains.
+- 2026-12-23: applied review feedback (D19): bounded capture shutdown with a
+  grace period, `SIGKILL` escalation and process reaping charged to the command
+  deadline.
