@@ -1138,17 +1138,18 @@ exposed; and the shape of the local store (file kinds only). The owner approves
 that list before `EP-M2`.
 
 The counts come from bounded read-only probes in `Concrete steps`. Each probe
-prints only key names, kinds and counts, is capped in time and output, and
-records `unknown` when the deployed client exposes no field for it. In
-particular: `workspace list --json` may omit `contentMode`, so a protection
-count is derived from workspace objects only when they expose it, and otherwise
-recorded as `unknown`; `session list --json` and `session show --json` carry
-`historyBackend` on session metadata when exposed, so a backend count is
-derived from those and recorded as `unknown` when the field is absent; the
-named workspace's protection and backend are read from the same responses; and
-server-version exposure is probed through `doctor --sync-log --json`,
-`daemon status` and `session show --json` key names, with `unknown` if no
-version field appears.
+prints only key names, kinds and counts, is capped at 20 s (kill-after 5 s) and
+256 KiB of output per command, and records `unknown` when the deployed client
+exposes no field, a probe times out, hits the byte cap, exits non-zero or
+returns invalid JSON. In particular: `workspace list --json` may omit
+`contentMode`, so a protection count is derived from workspace objects only
+when they expose it, and otherwise recorded as `unknown`; `session list --json`
+and `session show --json` carry `historyBackend` on session metadata when
+exposed, so a backend count is derived from those and recorded as `unknown`
+when the field is absent; the named workspace's protection and backend are read
+from the same responses; and server-version exposure is probed through
+`doctor --sync-log --json`, `daemon status` and `session show --json` key
+names, with `unknown` when a probe is incomplete or no version field appears.
 
 For question 2 the agent, on a scratch branch that is never merged, adds one
 trivial harness and runs Kani through `prover-tools`. If Kani rejects the
@@ -1158,7 +1159,8 @@ pinned nightly or `.cargo/config.toml`, record the error and revisit D2 before
 Failure cases: a list command lacks `--json` (record it; capture its help text
 only); the before-and-after listing shows a credential file rewritten
 (side-effect tolerance); the named workspace is encrypted or Roost-backed
-(profile tolerance); a probe field is absent (record `unknown` and continue).
+(profile tolerance); a probe field is absent, a probe times out, hits the byte
+cap, exits non-zero or returns invalid JSON (record `unknown` and continue).
 
 ### `EP-M1` evidence kernel, adapters, gate and initial honest matrix
 
@@ -1464,38 +1466,80 @@ not hung. Do not kill, retry or duplicate it.
 anything else back.
 
 ```bash
+set -o pipefail
 umask 077
 D="${XDG_STATE_HOME:-$HOME/.local/state}/youxia-probe-$$"
 mkdir -m 700 "$D"
-lody --version > "$D/version.txt"
+CAP=262144
+probe() {
+  local name=$1
+  shift
+  set +e
+  timeout --kill-after=5s 20s "$@" 2>/dev/null | head -c "$CAP" > "$D/$name"
+  local -a status=("${PIPESTATUS[@]}")
+  printf '%s %s\n' "${status[0]}" "${status[1]}" > "$D/$name.status"
+  set -e
+}
+probe version lody --version
 for c in "workspace list" "session list" "session show" "session observe" "machine list"; do
-  lody $c --help | grep -c -- '--json'
+  name="help-${c// /-}"
+  probe "$name" lody $c --help
+  printf 'help %s --json count: ' "$c"
+  grep -c -- '--json' "$D/$name" || true
 done
-lody workspace list --json > "$D/workspaces.json"
-lody session list --workspace <selector> --all --limit 500 --json > "$D/sessions.json"
-lody session show <session-id> --workspace <selector> --json > "$D/show.json"
-lody doctor --sync-log --json > "$D/doctor.json"
-lody daemon status > "$D/daemon-status.txt" || true
+probe workspaces lody workspace list --json
+probe sessions lody session list --workspace <selector> --all --limit 500 --json
+probe show lody session show <session-id> --workspace <selector> --json
+probe doctor lody doctor --sync-log --json
+probe daemon-status lody daemon status
 python3 -I - "$D" <<'PY'
 import json
 import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1])
+CAP = 262144
 
 
-def load(name):
+def complete(name):
+    try:
+        codes = (root / f"{name}.status").read_text().split()
+        return codes == ["0", "0"] and (root / name).stat().st_size < CAP
+    except OSError:
+        return False
+
+
+def load_json(name):
+    if not complete(name):
+        return None
     try:
         return json.loads((root / name).read_text())
     except (OSError, ValueError):
-        return {}
+        return None
+
+
+def load_text(name):
+    if not complete(name):
+        return None
+    try:
+        return (root / name).read_text(errors="replace")
+    except OSError:
+        return None
 
 
 def keys(obj):
     return sorted(obj) if isinstance(obj, dict) else []
 
 
+def first_keys(rows):
+    if not isinstance(rows, list):
+        return "unknown"
+    return keys(rows[0]) if rows else []
+
+
 def counts(rows, field):
+    if not isinstance(rows, list):
+        return "unknown"
     values = [row.get(field, "absent") for row in rows if isinstance(row, dict)]
     if not values or all(value == "absent" for value in values):
         return "unknown"
@@ -1504,7 +1548,8 @@ def counts(rows, field):
 
 def has_key(obj, needle):
     if isinstance(obj, dict):
-        return any(needle in str(k).lower() or has_key(v, needle) for k, v in obj.items())
+        return any(needle in str(k).lower() or has_key(v, needle)
+                   for k, v in obj.items())
     if isinstance(obj, list):
         return any(has_key(item, needle) for item in obj)
     if isinstance(obj, str):
@@ -1512,47 +1557,67 @@ def has_key(obj, needle):
     return False
 
 
-workspaces = load("workspaces.json").get("workspaces", [])
-print("workspace_count", len(workspaces))
-print("workspace_keys", keys(workspaces[0]) if workspaces else [])
+def exposure(obj, *needles):
+    if obj is None:
+        return "unknown"
+    return any(has_key(obj, needle) for needle in needles)
+
+
+version = load_text("version")
+print("version", version.strip() if version else "unknown")
+
+workspaces_doc = load_json("workspaces")
+workspaces = (workspaces_doc.get("workspaces")
+              if isinstance(workspaces_doc, dict) else None)
+print("workspace_count", len(workspaces) if isinstance(workspaces, list) else "unknown")
+print("workspace_keys", first_keys(workspaces))
 print("protection_counts", counts(workspaces, "contentMode"))
 
-sessions = load("sessions.json").get("sessions", [])
-print("session_count", len(sessions))
-print("session_keys", keys(sessions[0]) if sessions else [])
+sessions_doc = load_json("sessions")
+sessions = (sessions_doc.get("sessions")
+            if isinstance(sessions_doc, dict) else None)
+print("session_count", len(sessions) if isinstance(sessions, list) else "unknown")
+print("session_keys", first_keys(sessions))
 print("backend_counts", counts(sessions, "historyBackend"))
 
-show = load("show.json")
-workspace = show.get("workspace", {})
-session = show.get("session", {})
-print("show_workspace_keys", keys(workspace))
+show = load_json("show")
+workspace = show.get("workspace", {}) if isinstance(show, dict) else {}
+session = show.get("session", {}) if isinstance(show, dict) else {}
+print("show_workspace_keys", keys(workspace) if show is not None else "unknown")
 print("named_workspace_protection", workspace.get("contentMode", "unknown"))
 print("named_workspace_backend", session.get("historyBackend", "unknown"))
-print("show_keys", keys(show))
+print("show_keys", keys(show) if show is not None else "unknown")
 print("show_exposes_server_version",
-      has_key(show, "serverversion") or has_key(show, "server_version"))
-doctor = load("doctor.json")
+      exposure(show, "serverversion", "server_version"))
+doctor = load_json("doctor")
 print("doctor_exposes_server_version",
-      has_key(doctor, "serverversion") or has_key(doctor, "server_version"))
-status = (root / "daemon-status.txt").read_text(errors="replace")
-print("daemon_status_encrypted_lines",
-      sum(1 for line in status.splitlines() if line.strip().startswith("Encrypted:")))
-print("daemon_status_exposes_server_version",
-      has_key(status, "server version") or has_key(status, "serverversion"))
+      exposure(doctor, "serverversion", "server_version"))
+status = load_text("daemon-status")
+if status is None:
+    print("daemon_status_encrypted_lines", "unknown")
+    print("daemon_status_exposes_server_version", "unknown")
+else:
+    print("daemon_status_encrypted_lines",
+          sum(1 for line in status.splitlines()
+              if line.strip().startswith("Encrypted:")))
+    print("daemon_status_exposes_server_version",
+          has_key(status, "server version") or has_key(status, "serverversion"))
 PY
 find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
-  | sed 's/.*\.//' | sort | uniq -c
+  | head -n 100000 | sed 's/.*\.//' | sort | uniq -c || true
 rm -rf "$D"
 ```
 
 Expected: a version line; five counts of 0 or 1; workspace, session and show
 key names; `protection_counts` and `backend_counts`, or `unknown` when the
 field is not exposed; the named workspace's protection and backend, or
-`unknown`; server-version exposure booleans; the number of `Encrypted:` lines;
-and a count per file extension. Report only that summary, never the raw JSON.
-For the side-effect table, the owner creates a marker file, runs one candidate
-command, and counts the entries under the data directory that are newer than
-the marker.
+`unknown`; server-version exposure as `True`, `False`, or `unknown`; the number
+of `Encrypted:` lines, or `unknown`; and a count per file extension. A probe
+that times out, hits the byte cap, exits non-zero or returns invalid JSON
+reports `unknown` from every field derived from it, never `False`. Report only
+that summary, never the raw JSON. For the side-effect table, the owner creates
+a marker file, runs one candidate command, and counts the entries under the
+data directory that are newer than the marker.
 
 `EP-M1` focused commands:
 
@@ -1692,55 +1757,59 @@ Only the owner can decide or run the following. Decisions 1, 2, 5, 6, 9 and 10
 gate implementation. Action 3 and the agent-run Kani smoke probe may run before
 approval. Decision 4 gates `EP-M2` and every capture command, after `EP-M0`.
 Decision 11 gates completion of pull request A, after `EP-M4` drafts ADR 0002.
+Each item carries an explicit label because Markdown ordered lists renumber
+their markers.
 
 ### Pre-probe decisions and plan approval (before implementation)
 
-1. Confirm D4 and D16: no captured binary is committed; the floor is text
-   fixtures plus private descriptors; committed Flock and Loro samples come
-   from the upstream implementation in 1.1.4. Consequence to accept: task 1.1.2
-   will not find Flock bytes in this repository. The alternative, a throwaway
-   account on a throwaway host, needs a separate plan.
-2. Approve this plan, including the thirteen development dependencies, the
-   new library module, and delivery as three stacked pull requests.
-3. Confirm that Lody's terms of service permit publishing projected command
-   output, and choose the licence statement for committed fixtures.
-   Recommendation: the repository's ISC licence, with attribution that the
-   output was produced by Apache-2.0 upstream software.
-4. Keep the private term list in a mode 0600 file outside any worktree or
-   synchronized directory.
-5. Confirm or overrule D5 (no TLS interception), D7 (capture tool follows
-   `docs/scripting-standards.md` with a `scripts/tests/` pytest suite), and D8
-   (whether pull request C, the Verus proof, proceeds).
-6. State how long private captures are retained, for the descriptors'
-    retention statements.
+- **Decision 1.** Confirm D4 and D16: no captured binary is committed; the
+  floor is text fixtures plus private descriptors; committed Flock and Loro
+  samples come from the upstream implementation in 1.1.4. Consequence to
+  accept: task 1.1.2 will not find Flock bytes in this repository. The
+  alternative, a throwaway account on a throwaway host, needs a separate plan.
+- **Decision 2.** Approve this plan, including the thirteen development
+  dependencies, the new library module, and delivery as three stacked pull
+  requests.
+- **Decision 5.** Confirm that Lody's terms of service permit publishing
+  projected command output, and choose the licence statement for committed
+  fixtures. Recommendation: the repository's ISC licence, with attribution that
+  the output was produced by Apache-2.0 upstream software.
+- **Decision 6.** Keep the private term list in a mode 0600 file outside any
+  worktree or synchronized directory.
+- **Decision 9.** Confirm or overrule D5 (no TLS interception), D7 (capture
+  tool follows `docs/scripting-standards.md` with a `scripts/tests/` pytest
+  suite), and D8 (whether pull request C, the Verus proof, proceeds).
+- **Decision 10.** State how long private captures are retained, for the
+  descriptors' retention statements.
 
 ### `EP-M0` action (may run before approval)
 
-1. Name the workspace Ishiban needs, and run the `EP-M0` probe, reporting
-   keys, kinds and counts only, with explicit `unknown` where a field is not
-   exposed. Expected result: the facts listed under `EP-M0`.
+- **Action 3.** Name the workspace Ishiban needs, and run the `EP-M0` probe,
+  reporting keys, kinds and counts only, with explicit `unknown` where a field
+  is not exposed. Expected result: the facts listed under `EP-M0`.
 
 ### Before `EP-M2` and any capture command (after `EP-M0` outputs)
 
-1. Accept the side-effect table, the command allowlist, the per-fixture field
-   and object-key allowlists, and the bounded shutdown policy: the 5 s shutdown
-   reserve (`SIGTERM` at `deadline - 5 s`, `cancel_grace` 2 s, `SIGKILL` at
-   `deadline - 3 s`, reaping and group settlement inside the reserve), and the
-   trade-off that a child unreaped at the deadline is reported as
-   `shutdown_timeout` with cleanup handed to the owner.
+- **Decision 4.** Accept the side-effect table, the command allowlist, the
+  per-fixture field and object-key allowlists, and the bounded shutdown policy:
+  the 5 s shutdown reserve (`SIGTERM` at `deadline - 5 s`, `cancel_grace` 2 s,
+  `SIGKILL` at `deadline - 3 s`, reaping and group settlement inside the
+  reserve), and the trade-off that a child unreaped at the deadline is reported
+  as `shutdown_timeout` with cleanup handed to the owner.
 
 ### During `EP-M3`
 
-1. Run capture into `<Q>`, summarize, project and describe into `<P>`, scan and
-   seal `<P>` only; review the export directory `<E>`; copy it into the
-   worktree; delete `<Q>`, `<P>` and `<E>`. Expected result: `0 findings`.
-2. Review each fixture commit and approve its push in writing. Enable secret
-   scanning and push protection on the repository beforehand.
+- **Action 7.** Run capture into `<Q>`, summarize, project and describe into
+  `<P>`, scan and seal `<P>` only; review the export directory `<E>`; copy it
+  into the worktree; delete `<Q>`, `<P>` and `<E>`. Expected result:
+  `0 findings`.
+- **Action 8.** Review each fixture commit and approve its push in writing.
+  Enable secret scanning and push protection on the repository beforehand.
 
 ### Before pull request A completes (after `EP-M4` drafts ADR 0002)
 
-1. Accept or amend ADR 0002. Expected result: ADR status Accepted, roadmap
-    1.1.1 ticked, and pull request A complete.
+- **Decision 11.** Accept or amend ADR 0002. Expected result: ADR status
+  Accepted, roadmap 1.1.1 ticked, and pull request A complete.
 
 ## Out of scope
 
@@ -2016,3 +2085,8 @@ commit, run through `$(UV_GATE)` with Python 3.14; Kani 0.67.0; Verus
   server-version exposure, recording `unknown` when unavailable. Bounded
   shutdown specifies the 5 s reserve, `SIGTERM`/`SIGKILL` timings, unreaped
   child reporting, cleanup responsibility and acceptance tests (D19).
+- 2026-12-23: follow-up review response. The `EP-M0` probes now cap each
+  command at 20 s (kill-after 5 s) and 256 KiB, and any timeout, cap hit,
+  non-zero exit or invalid JSON yields `unknown` rather than `False`. Owner
+  decisions and actions use explicit labels instead of ordered-list markers so
+  decision references remain unambiguous.
