@@ -1540,10 +1540,15 @@ def first_keys(rows):
 def counts(rows, field):
     if not isinstance(rows, list):
         return "unknown"
-    values = [row.get(field, "absent") for row in rows if isinstance(row, dict)]
-    if not values or all(value == "absent" for value in values):
+    values = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        value = row.get(field)
+        values.append(value if isinstance(value, str) else "unknown")
+    if not values or all(value == "unknown" for value in values):
         return "unknown"
-    return {str(k): values.count(k) for k in sorted(set(values))}
+    return {value: values.count(value) for value in sorted(set(values))}
 
 
 def has_key(obj, needle):
