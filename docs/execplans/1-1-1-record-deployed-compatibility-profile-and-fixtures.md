@@ -1159,9 +1159,9 @@ from the same responses; and server-version exposure is probed through
 `doctor --sync-log --json`, `daemon status` and `session show --json` key
 names, with `unknown` when a probe is incomplete or no version field appears.
 The file-extension count is derived from each basename only, with `(none)` for
-files without an extension (including extensionless dotfiles), `(other)` for
-labels outside a printable allowlist, and no store path or file identifier
-printed.
+files without an extension (including extensionless dotfiles), only a fixed set
+of known non-identifying extensions counted by label, `(other)` for any other
+suffix, and no store path or file identifier printed.
 
 For question 2 the agent, on a scratch branch that is never merged, adds one
 trivial harness and runs Kani through `prover-tools`. If Kani rejects the
@@ -1654,11 +1654,14 @@ find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
   | head -n 100000 > "$D/store-files" || true
 python3 -I - "$D/store-files" <<'PY'
 import pathlib
-import re
 import sys
 from collections import Counter
 
-label = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+known_extensions = {
+    "bin", "csv", "db", "flat", "gz", "json", "jsonl", "lock", "log", "lz4",
+    "md", "raw", "snap", "sqlite", "sqlite3", "toml", "txt", "yaml", "yml",
+    "zst",
+}
 counts = Counter()
 try:
     lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
@@ -1670,7 +1673,7 @@ for line in lines:
     ext = suffix[1:] if suffix.startswith(".") else ""
     if not ext:
         counts["(none)"] += 1
-    elif label.match(ext):
+    elif ext in known_extensions:
         counts[ext] += 1
     else:
         counts["(other)"] += 1
@@ -1687,15 +1690,14 @@ when the 500-session sample limit is reached (the distribution is then never
 reported as complete), or `unknown` when the session probe fails or returns
 invalid JSON; the named workspace's protection and backend, or `unknown`;
 server-version exposure as `True`, `False`, or `unknown`; the number of
-`Encrypted:` lines, or `unknown`; and a count per file extension or `(none)`,
-derived from each basename only, with `(other)` for extension labels outside a
-printable allowlist. A probe that times out, hits the byte cap, exits non-zero
-or returns invalid JSON reports `unknown` from every field derived from it,
-never `False`. The trap removes the probe directory on normal exit,
-interruption or termination. Report only that summary, never the raw JSON. For
-the side-effect table, the owner creates a marker file, runs one candidate
-command, and counts the entries under the data directory that are newer than
-the marker.
+`Encrypted:` lines, or `unknown`; and a count per file extension from a fixed
+set of known non-identifying labels, or `(none)`/`(other)`, derived from each
+basename only. A probe that times out, hits the byte cap, exits non-zero or
+returns invalid JSON reports `unknown` from every field derived from it, never
+`False`. The trap removes the probe directory on normal exit, interruption or
+termination. Report only that summary, never the raw JSON. For the side-effect
+table, the owner creates a marker file, runs one candidate command, and counts
+the entries under the data directory that are newer than the marker.
 
 `EP-M1` focused commands:
 
