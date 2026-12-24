@@ -520,8 +520,14 @@ another.
   rendered diagnostics only. Date/Author: 2026-12-17, planning agent.
 - D19. Review revision (process control): the capture tool bounds every
   command by an absolute deadline and reserves a shutdown window before it.
-  With cuprum's
-  `ExecutionContext(timeout=T, cancel_grace=G, process_group=OWN_GROUP)`,
+  Against cuprum v0.2.0-beta2 (`cuprum==0.2.0b2`),
+  `SafeCmd.run(…, timeout=T,
+  context=ExecutionContext(cancel_grace=G, process_group=OWN_GROUP,
+  env=…, env_mode=EnvMode.REPLACE))`
+  passes `timeout=T` to the run method and keeps `ExecutionContext` for
+  directory, environment and process-group settings; `cancel_grace` is an
+  `ExecutionContext` field in that release (the run method takes only
+  `timeout`), and `timeout` on the run method overrides the context's default.
   `T = deadline - shutdown_reserve` and
   `shutdown_reserve = G + reap_allowance`, for example a 60 s deadline with
   `G = 2 s` and `reap_allowance = 3 s`, so `T = 55 s`. On expiry cuprum sends
@@ -536,7 +542,7 @@ another.
   accepts that trade-off and the cleanup responsibility. Acceptance tests cover
   a child that ignores `SIGTERM` and is killed and reaped, and a simulated reap
   that exceeds the deadline and yields `shutdown_timeout`. Date/Author:
-  2026-12-23, review response.
+  2026-12-23, review response; revised 2026-12-24 (timeout placement).
 
 ## Outcomes & retrospective
 
@@ -1146,10 +1152,14 @@ returns invalid JSON. In particular: `workspace list --json` may omit
 when they expose it, and otherwise recorded as `unknown`; `session list --json`
 and `session show --json` carry `historyBackend` on session metadata when
 exposed, so a backend count is derived from those and recorded as `unknown`
-when the field is absent; the named workspace's protection and backend are read
+when the field is absent; the session probe is capped at a 500-session sample,
+so reaching the cap reports the backend distribution as incomplete rather than
+claiming a complete mix; the named workspace's protection and backend are read
 from the same responses; and server-version exposure is probed through
 `doctor --sync-log --json`, `daemon status` and `session show --json` key
 names, with `unknown` when a probe is incomplete or no version field appears.
+The file-extension count is derived from each basename only, with `(none)` for
+files without an extension, so no store path or file identifier is printed.
 
 For question 2 the agent, on a scratch branch that is never merged, adds one
 trivial harness and runs Kani through `prover-tools`. If Kani rejects the
@@ -1219,19 +1229,19 @@ CI after `setup-uv`, and record the new suite in `docs/developers-guide.md`.
 
 - `capture`: runs only allowlisted argument vectors through cuprum with an
   explicit environment mapping (`EnvMode.REPLACE`), a deadline per command
-  (default 60 s), a shutdown reserve of 5 s, a `cancel_grace` of 2 s, an owned
-  process group and an output cap of 512 KiB per command; exceeding the cap
-  closes the stream and applies the same shutdown sequence. Cuprum's timeout is
-  `deadline - 5 s`, so on expiry it sends `SIGTERM` at `deadline - 5 s`, waits
-  `cancel_grace`, sends `SIGKILL` at `deadline - 3 s`, and reaps the direct
-  child with up to 1 s for group settlement inside the reserve. A guard at the
-  absolute deadline reports `shutdown_timeout` and an unreaped child if reaping
-  has not completed (for example in uninterruptible sleep), refuses to start
-  another command until the owner confirms cleanup, and never claims both a
-  hard return and synchronous reaping. Raw output is written with mode 0600 to
-  a fresh timestamped quarantine directory `<Q>` outside any worktree, created
-  with `umask 077` under the user's state directory; it is never scanned,
-  sealed or exported.
+  (default 60 s), a shutdown reserve of 5 s, a `cancel_grace` of 2 s on the
+  `ExecutionContext`, an owned process group and an output cap of 512 KiB per
+  command; exceeding the cap closes the stream and applies the same shutdown
+  sequence. The run method receives `timeout = deadline - 5 s` (D19), so on
+  expiry it sends `SIGTERM` at `deadline - 5 s`, waits `cancel_grace`, sends
+  `SIGKILL` at `deadline - 3 s`, and reaps the direct child with up to 1 s for
+  group settlement inside the reserve. A guard at the absolute deadline reports
+  `shutdown_timeout` and an unreaped child if reaping has not completed (for
+  example in uninterruptible sleep), refuses to start another command until the
+  owner confirms cleanup, and never claims both a hard return and synchronous
+  reaping. Raw output is written with mode 0600 to a fresh timestamped
+  quarantine directory `<Q>` outside any worktree, created with `umask 077`
+  under the user's state directory; it is never scanned, sealed or exported.
 - `summarize`: reads raw listings from `<Q>` and writes counts only, for
   example workspaces by protection and sessions by history backend, to the
   projected directory `<P>`.
@@ -1470,6 +1480,7 @@ set -o pipefail
 umask 077
 D="${XDG_STATE_HOME:-$HOME/.local/state}/youxia-probe-$$"
 mkdir -m 700 "$D"
+trap 'rm -rf -- "$D"' EXIT INT TERM
 CAP=262144
 probe() {
   local name=$1
@@ -1598,9 +1609,16 @@ print("protection_counts", counts(workspaces, "contentMode"))
 sessions_doc = load_json("sessions")
 sessions = (sessions_doc.get("sessions")
             if isinstance(sessions_doc, dict) else None)
+session_limit = 500
 print("session_count", len(sessions) if isinstance(sessions, list) else "unknown")
 print("session_keys", first_keys(sessions))
-print("backend_counts", counts(sessions, "historyBackend"))
+if isinstance(sessions, list) and len(sessions) >= session_limit:
+    print("backend_counts", "incomplete")
+    print("backend_counts_note",
+          f"at least {session_limit} sessions may exist; limit reached")
+else:
+    print("backend_counts", counts(sessions, "historyBackend"))
+    print("backend_counts_note", "complete")
 
 show = load_json("show")
 print("show_workspace_keys", section_keys(show, "workspace"))
@@ -1628,20 +1646,25 @@ else:
           has_text(status, "server version", "serverversion"))
 PY
 find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
-  | head -n 100000 | sed 's/.*\.//' | sort | uniq -c || true
+  | head -n 100000 | sed -e 's#.*/##' -e 's/^[^.]*$/(none)/' -e 's/^.*\.//' -e 's/^$/(none)/' \
+  | sort | uniq -c || true
 rm -rf "$D"
 ```
 
 Expected: a version line; five counts of 0 or 1; workspace, session and show
 key names; `protection_counts` and `backend_counts`, or `unknown` when the
-field is not exposed; the named workspace's protection and backend, or
-`unknown`; server-version exposure as `True`, `False`, or `unknown`; the number
-of `Encrypted:` lines, or `unknown`; and a count per file extension. A probe
-that times out, hits the byte cap, exits non-zero or returns invalid JSON
-reports `unknown` from every field derived from it, never `False`. Report only
-that summary, never the raw JSON. For the side-effect table, the owner creates
-a marker file, runs one candidate command, and counts the entries under the
-data directory that are newer than the marker.
+field is not exposed; `backend_counts_note` reporting `complete`, or
+`incomplete` when the 500-session sample limit is reached (the distribution is
+then never reported as complete); the named workspace's protection and backend,
+or `unknown`; server-version exposure as `True`, `False`, or `unknown`; the
+number of `Encrypted:` lines, or `unknown`; and a count per file extension or
+`(none)`, derived from each basename only. A probe that times out, hits the
+byte cap, exits non-zero or returns invalid JSON reports `unknown` from every
+field derived from it, never `False`. The trap removes the probe directory on
+normal exit, interruption or termination. Report only that summary, never the
+raw JSON. For the side-effect table, the owner creates a marker file, runs one
+candidate command, and counts the entries under the data directory that are
+newer than the marker.
 
 `EP-M1` focused commands:
 
