@@ -1612,7 +1612,10 @@ sessions = (sessions_doc.get("sessions")
 session_limit = 500
 print("session_count", len(sessions) if isinstance(sessions, list) else "unknown")
 print("session_keys", first_keys(sessions))
-if isinstance(sessions, list) and len(sessions) >= session_limit:
+if not isinstance(sessions, list):
+    print("backend_counts", "unknown")
+    print("backend_counts_note", "unknown")
+elif len(sessions) >= session_limit:
     print("backend_counts", "incomplete")
     print("backend_counts_note",
           f"at least {session_limit} sessions may exist; limit reached")
@@ -1653,16 +1656,17 @@ rm -rf "$D"
 
 Expected: a version line; five counts of 0 or 1; workspace, session and show
 key names; `protection_counts` and `backend_counts`, or `unknown` when the
-field is not exposed; `backend_counts_note` reporting `complete`, or
-`incomplete` when the 500-session sample limit is reached (the distribution is
-then never reported as complete); the named workspace's protection and backend,
-or `unknown`; server-version exposure as `True`, `False`, or `unknown`; the
-number of `Encrypted:` lines, or `unknown`; and a count per file extension or
-`(none)`, derived from each basename only. A probe that times out, hits the
-byte cap, exits non-zero or returns invalid JSON reports `unknown` from every
-field derived from it, never `False`. The trap removes the probe directory on
-normal exit, interruption or termination. Report only that summary, never the
-raw JSON. For the side-effect table, the owner creates a marker file, runs one
+field is not exposed; `backend_counts_note` reporting `complete`, `incomplete`
+when the 500-session sample limit is reached (the distribution is then never
+reported as complete), or `unknown` when the session probe fails or returns
+invalid JSON; the named workspace's protection and backend, or `unknown`;
+server-version exposure as `True`, `False`, or `unknown`; the number of
+`Encrypted:` lines, or `unknown`; and a count per file extension or `(none)`,
+derived from each basename only. A probe that times out, hits the byte cap,
+exits non-zero or returns invalid JSON reports `unknown` from every field
+derived from it, never `False`. The trap removes the probe directory on normal
+exit, interruption or termination. Report only that summary, never the raw
+JSON. For the side-effect table, the owner creates a marker file, runs one
 candidate command, and counts the entries under the data directory that are
 newer than the marker.
 
