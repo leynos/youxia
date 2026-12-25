@@ -1154,14 +1154,21 @@ and `session show --json` carry `historyBackend` on session metadata when
 exposed, so a backend count is derived from those and recorded as `unknown`
 when the field is absent; the session probe is capped at a 500-session sample,
 so reaching the cap reports the backend distribution as incomplete rather than
-claiming a complete mix; the named workspace's protection and backend are read
-from the same responses; and server-version exposure is probed through
-`doctor --sync-log --json`, `daemon status` and `session show --json` key
-names, with `unknown` when a probe is incomplete or no version field appears.
-The file-extension count is derived from each basename only, with `(none)` for
-files without an extension (including extensionless dotfiles), only a fixed set
-of known non-identifying extensions counted by label, `(other)` for any other
-suffix, and no store path or file identifier printed.
+claiming a complete mix, with `backend_counts_note` set to `incomplete`,
+`unknown` or `complete` and a separate detail line explaining the limit; the
+named workspace's protection and backend are read from the same responses; and
+server-version exposure is probed through `doctor --sync-log --json`,
+`daemon status` and `session show --json` key names, with `unknown` when a
+probe is incomplete or no version field appears. The store listing reports
+`store_files_status` as `complete`, `incomplete` at 100,000 files or `unknown`
+when `find` fails, and prints extension counts only when the listing is
+complete. The file-extension count is derived from each basename only, with
+`(none)` for files without an extension (including extensionless dotfiles),
+only a fixed set of known non-identifying extensions counted by label,
+`(other)` for any other suffix, and no store path or file identifier printed.
+The whole `EP-M0` probe runs in a subshell whose `EXIT` trap removes its
+private scratch directory and whose `INT` and `TERM` traps remove it and exit
+with 130 or 143, so an interrupted probe does not continue to later commands.
 
 For question 2 the agent, on a scratch branch that is never merged, adds one
 trivial harness and runs Kani through `prover-tools`. If Kani rejects the
@@ -1478,11 +1485,15 @@ not hung. Do not kill, retry or duplicate it.
 anything else back.
 
 ```bash
+(
 set -o pipefail
 umask 077
 D="${XDG_STATE_HOME:-$HOME/.local/state}/youxia-probe-$$"
 mkdir -m 700 "$D"
-trap 'rm -rf -- "$D"' EXIT INT TERM
+cleanup() { rm -rf -- "$D"; }
+trap 'cleanup' EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 CAP=262144
 probe() {
   local name=$1
@@ -1619,7 +1630,8 @@ if not isinstance(sessions, list):
     print("backend_counts_note", "unknown")
 elif len(sessions) >= session_limit:
     print("backend_counts", "incomplete")
-    print("backend_counts_note",
+    print("backend_counts_note", "incomplete")
+    print("backend_counts_detail",
           f"at least {session_limit} sessions may exist; limit reached")
 else:
     print("backend_counts", counts(sessions, "historyBackend"))
@@ -1650,13 +1662,15 @@ else:
     print("daemon_status_exposes_server_version",
           has_text(status, "server version", "serverversion"))
 PY
-find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f 2>/dev/null \
-  | head -n 100000 > "$D/store-files" || true
-python3 -I - "$D/store-files" <<'PY'
+store_status=0
+find "${LODY_DATA_DIR:-$HOME/.lody}/loro-repo" -type f \
+  > "$D/store-files" 2>/dev/null || store_status=$?
+python3 -I - "$D/store-files" "$store_status" <<'PY'
 import pathlib
 import sys
 from collections import Counter
 
+limit = 100000
 known_extensions = {
     "bin", "csv", "db", "flat", "gz", "json", "jsonl", "lock", "log", "lz4",
     "md", "raw", "snap", "sqlite", "sqlite3", "toml", "txt", "yaml", "yml",
@@ -1667,37 +1681,52 @@ try:
     lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
 except OSError:
     lines = []
-for line in lines:
-    name = pathlib.PurePosixPath(line).name
-    suffix = pathlib.PurePosixPath(name).suffix
-    ext = suffix[1:] if suffix.startswith(".") else ""
-    if not ext:
-        counts["(none)"] += 1
-    elif ext in known_extensions:
-        counts[ext] += 1
-    else:
-        counts["(other)"] += 1
-for key, count in sorted(counts.items()):
-    print("extension_count", key, count)
+status = sys.argv[2] if len(sys.argv) > 2 else "1"
+if status != "0":
+    print("store_files_status", "unknown")
+    print("extension_counts", "unknown")
+elif len(lines) >= limit:
+    print("store_files_status", "incomplete")
+    print("extension_counts", "incomplete")
+else:
+    print("store_files_status", "complete")
+    for line in lines:
+        name = pathlib.PurePosixPath(line).name
+        suffix = pathlib.PurePosixPath(name).suffix
+        ext = suffix[1:] if suffix.startswith(".") else ""
+        if not ext:
+            counts["(none)"] += 1
+        elif ext in known_extensions:
+            counts[ext] += 1
+        else:
+            counts["(other)"] += 1
+    for key, count in sorted(counts.items()):
+        print("extension_count", key, count)
 PY
 rm -rf "$D"
+)
 ```
 
 Expected: a version line; five counts of 0 or 1; workspace, session and show
 key names; `protection_counts` and `backend_counts`, or `unknown` when the
 field is not exposed; `backend_counts_note` reporting `complete`, `incomplete`
-when the 500-session sample limit is reached (the distribution is then never
-reported as complete), or `unknown` when the session probe fails or returns
-invalid JSON; the named workspace's protection and backend, or `unknown`;
-server-version exposure as `True`, `False`, or `unknown`; the number of
-`Encrypted:` lines, or `unknown`; and a count per file extension from a fixed
-set of known non-identifying labels, or `(none)`/`(other)`, derived from each
-basename only. A probe that times out, hits the byte cap, exits non-zero or
-returns invalid JSON reports `unknown` from every field derived from it, never
-`False`. The trap removes the probe directory on normal exit, interruption or
-termination. Report only that summary, never the raw JSON. For the side-effect
-table, the owner creates a marker file, runs one candidate command, and counts
-the entries under the data directory that are newer than the marker.
+at the 500-session sample limit (the distribution is then never reported as
+complete, and `backend_counts_detail` explains the limit), or `unknown` when
+the session probe fails or returns invalid JSON; the named workspace's
+protection and backend, or `unknown`; server-version exposure as `True`,
+`False`, or `unknown`; the number of `Encrypted:` lines, or `unknown`;
+`store_files_status` reporting `complete`, `incomplete` if the store listing
+reaches 100,000 files, or `unknown` if the listing fails, with
+`extension_counts` set to `incomplete` or `unknown` in those cases; and
+otherwise a count per file extension from a fixed set of known non-identifying
+labels, or `(none)`/`(other)`, derived from each basename only. A probe that
+times out, hits the byte cap, exits non-zero or returns invalid JSON reports
+`unknown` from every field derived from it, never `False`. The probe runs in a
+subshell whose `EXIT` trap removes the directory, and its `INT` and `TERM`
+traps remove the directory and exit 130 or 143 so later commands do not run.
+Report only that summary, never the raw JSON. For the side-effect table, the
+owner creates a marker file, runs one candidate command, and counts the entries
+under the data directory that are newer than the marker.
 
 `EP-M1` focused commands:
 
@@ -2170,3 +2199,10 @@ commit, run through `$(UV_GATE)` with Python 3.14; Kani 0.67.0; Verus
   non-zero exit or invalid JSON yields `unknown` rather than `False`. Owner
   decisions and actions use explicit labels instead of ordered-list markers so
   decision references remain unambiguous.
+- 2026-12-25: third review round on `EP-M0`. The probe runs in a subshell whose
+  `INT` and `TERM` traps clean up and exit, so an interrupt cannot continue to
+  later commands. `backend_counts_note` stays `complete`, `incomplete` or
+  `unknown`, with the limit explanation moved to `backend_counts_detail`. The
+  store listing captures `find`'s status instead of piping through `head` with
+  `|| true`, and reports `store_files_status` and `extension_counts` as
+  `complete`, `incomplete` or `unknown`.
